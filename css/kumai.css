@@ -462,3 +462,66 @@ pre.mensaje{white-space:pre-wrap;font-family:var(--texto);font-size:14px;backgro
 /* ---------- accesibilidad ---------- */
 :focus-visible{outline:3px solid var(--acento);outline-offset:2px;}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important;}}
+
+/* =====================================================================
+   Ruleta de promociones (v4.4): ajustes en Más → Ruleta y modo juego
+   ===================================================================== */
+.rl-kpis{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px;}
+.rl-kpi{flex:1 1 120px;background:var(--sup2);border-radius:var(--r-chico);padding:9px 12px;}
+.rl-kpi b{display:block;font-family:var(--display);font-weight:400;font-size:22px;line-height:1.15;color:var(--t1);}
+.rl-kpi span{font-size:12px;color:var(--t3);}
+.rl-kpi.alto{box-shadow:inset 0 0 0 2px var(--acento);}
+.rl-premio{border-top:1px solid var(--linea);padding:12px 2px 4px;}
+.rl-cab{display:flex;align-items:center;gap:10px;}
+.rl-sw{flex:none;width:26px;height:26px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--linea-fuerte);}
+.rl-texto{font-weight:700;}
+.rl-prob{flex:none;min-width:56px;text-align:right;color:var(--t1);}
+.rl-cupon{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:14px;}
+.rl-cupon b{color:var(--t1);}
+.rl-mal{color:var(--enlace);font-weight:700;}
+
+body.modo-ruleta{overflow:hidden;}
+body.modo-ruleta #app{display:none;}
+#ruletaJuego{position:fixed;inset:0;z-index:40;background:#151617;color:#f9e6d3;user-select:none;-webkit-user-select:none;}
+#ruletaJuego button{font-family:var(--texto);color:inherit;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+#ruletaJuego button:focus-visible{outline:3px solid #eead79;outline-offset:3px;}
+.rj{height:100%;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:center;gap:2vw;
+  padding:max(3vh,env(safe-area-inset-top,0)) 4vw max(3vh,env(safe-area-inset-bottom,0));}
+.rj-rueda{position:relative;justify-self:center;width:min(90vh,56vw);aspect-ratio:1;}
+.rj-rueda canvas{position:absolute;inset:0;width:100%;height:100%;}
+.rj-flecha{position:absolute;left:50%;top:-1.5%;width:9%;transform:translateX(-50%);z-index:2;filter:drop-shadow(0 4px 6px rgba(0,0,0,.5));}
+.rj-lado{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2.2vh;}
+.rj-lado h1{margin:0;font-family:var(--display);font-weight:400;text-transform:uppercase;line-height:1.02;font-size:clamp(44px,6.4vw,104px);}
+.rj-min{margin:0;font-weight:700;color:#f4ceab;font-size:clamp(17px,1.9vw,26px);}
+.rj-girar{background:#c9420c!important;color:#f9e6d3;font-family:var(--display)!important;text-transform:uppercase;font-size:clamp(30px,3.6vw,56px);
+  padding:.4em 1.3em;border-radius:999px;box-shadow:0 8px 0 #7a2706;transition:transform .08s;}
+.rj-girar:active{transform:translateY(5px);box-shadow:0 3px 0 #7a2706;}
+.rj-girar:disabled{opacity:.45;}
+.rj-tools{display:flex;gap:10px;}
+.rj-tools button{width:52px;height:52px;border-radius:50%;background:#1f2022!important;display:grid;place-items:center;}
+.rj-tools svg{width:26px;height:26px;stroke:#f9e6d3;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+.rj-firma{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:1vh;}
+.rj-firma b{font-family:var(--display);font-weight:400;font-size:20px;letter-spacing:.04em;}
+.rj-firma small{font-size:12.5px;letter-spacing:.22em;color:#f4ceab;font-weight:700;}
+.rj-ov{position:fixed;inset:0;background:rgba(21,22,23,.95);display:none;place-items:center;padding:4vw;z-index:2;}
+.rj-ov.on{display:grid;}
+.rj-carta{background:#c9420c;border-radius:28px;padding:clamp(24px,5vh,56px) clamp(24px,5vw,64px);text-align:center;max-width:820px;width:100%;animation:rj-pop .45s cubic-bezier(.2,1.4,.4,1);}
+.rj-carta .rj-k{max-width:none;margin:0 0 10px;color:#f4ceab;font-weight:700;font-size:clamp(16px,1.6vw,22px);}
+.rj-carta h2{margin:0 0 14px;font-family:var(--display);font-weight:400;text-transform:uppercase;line-height:1.02;font-size:clamp(44px,7vw,110px);text-wrap:balance;}
+.rj-carta p{margin:0 auto 10px;max-width:34ch;font-weight:700;font-size:clamp(18px,2vw,26px);}
+.rj-carta .rj-foto{font-size:16px;}
+.rj-codigo{display:inline-block;background:#f9e6d3;color:#151617;font-weight:700;font-size:clamp(26px,3vw,40px);letter-spacing:.12em;padding:12px 22px;border-radius:14px;margin:8px 0 12px;}
+.rj-btn{background:#f9e6d3!important;color:#151617!important;border-radius:999px;padding:12px 34px;font-size:20px;font-weight:700;margin-top:6px;}
+.rj-pin{background:#1f2022;border-radius:24px;padding:26px;text-align:center;width:min(340px,100%);}
+.rj-pin p{margin:0 0 6px;font-weight:700;}
+.rj-dots{font-size:32px;letter-spacing:.4em;height:46px;}
+.rj-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px;}
+.rj-pad button{background:#2a2b2e!important;border-radius:16px;font-size:26px;font-weight:700;height:62px;}
+@keyframes rj-pop{from{transform:scale(.7);opacity:0}}
+@media (orientation:portrait){
+  .rj{grid-template-columns:1fr;grid-template-rows:auto auto;align-content:center;gap:3vh;overflow:auto;}
+  .rj-rueda{width:min(88vw,58vh);}
+  .rj-lado h1{font-size:clamp(40px,9vw,76px);}
+  .rj-girar{font-size:clamp(30px,7vw,56px);}
+}
+@media (prefers-reduced-motion:reduce){.rj-carta{animation:none}}

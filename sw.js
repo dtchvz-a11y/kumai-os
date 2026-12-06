@@ -1,14 +1,14 @@
 // KUMAI OS · service worker: la app abre y funciona sin señal.
 // Al publicar cambios, sube VERSION: el celular descarga todo de nuevo y avisa que hay versión nueva.
-const VERSION = 'kumai-os-4-3';
+const VERSION = 'kumai-os-4-4';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/kumai.css',
   'fonts/chango-latin-400-normal.woff2', 'fonts/quicksand-latin-500-normal.woff2', 'fonts/quicksand-latin-700-normal.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
   'datos/recetario-semilla.json',
   'js/app.js', 'js/util.js', 'js/modelo.js', 'js/almacen.js', 'js/base.js', 'js/sync.js', 'js/costeo.js',
-  'js/recetario-md.js', 'js/semilla.js', 'js/plantillas.js', 'js/migraciones.js', 'js/motor.js', 'js/operacion.js', 'js/analisis.js', 'js/xlsx.js', 'js/simulador.js',
-  'js/vistas/hoy.js', 'js/vistas/pedidos.js', 'js/vistas/recetario.js', 'js/vistas/ajustes.js', 'js/vistas/carga-inicial.js', 'js/vistas/produccion.js', 'js/vistas/inventario.js', 'js/vistas/ventas.js', 'js/vistas/dinero.js', 'js/vistas/mas.js', 'js/vistas/simulador.js',
+  'js/recetario-md.js', 'js/semilla.js', 'js/plantillas.js', 'js/migraciones.js', 'js/motor.js', 'js/operacion.js', 'js/analisis.js', 'js/xlsx.js', 'js/simulador.js', 'js/ruleta-logica.js',
+  'js/vistas/hoy.js', 'js/vistas/pedidos.js', 'js/vistas/recetario.js', 'js/vistas/ajustes.js', 'js/vistas/carga-inicial.js', 'js/vistas/produccion.js', 'js/vistas/inventario.js', 'js/vistas/ventas.js', 'js/vistas/dinero.js', 'js/vistas/mas.js', 'js/vistas/simulador.js', 'js/vistas/ruleta.js',
 ];
 
 self.addEventListener('install', ev => {
