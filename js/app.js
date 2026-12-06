@@ -194,12 +194,23 @@ async function arrancar() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     try {
       const reg = await navigator.serviceWorker.register('sw.js');
+      // Versión nueva: se activa sola y la app se recarga en un momento seguro (sin formulario abierto ni ruleta en juego).
+      const activar = w => { if (w && navigator.serviceWorker.controller) w.postMessage('actualizar'); };
+      activar(reg.waiting);
       reg.addEventListener('updatefound', () => {
         const nuevo = reg.installing;
-        nuevo && nuevo.addEventListener('statechange', () => {
-          if (nuevo.state === 'installed' && navigator.serviceWorker.controller) app.toast('Hay una versión nueva de KUMAI OS. Cierra y vuelve a abrir la app.', 7000);
-        });
+        nuevo && nuevo.addEventListener('statechange', () => { if (nuevo.state === 'installed') activar(nuevo); });
       });
+      let pendiente = false;
+      const recargarSiSePuede = () => {
+        const ocupado = document.body.classList.contains('modo-ruleta') || $('modalBg').classList.contains('open') || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
+        if (ocupado) { pendiente = true; return; }
+        location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (!pendiente) { app.toast('Actualizando KUMAI OS…'); setTimeout(recargarSiSePuede, 800); } });
+      // Si estaba ocupado, se recarga la próxima vez que vuelvas a la app o cambies de pantalla.
+      document.addEventListener('visibilitychange', () => { if (document.hidden) return; reg.update().catch(() => {}); if (pendiente) recargarSiSePuede(); });
+      document.addEventListener('click', ev => { if (pendiente && ev.target.closest('[data-accion="app.ir"]')) setTimeout(recargarSiSePuede, 0); });
     } catch (err) { console.warn('Sin service worker:', err); }
   }
 }
