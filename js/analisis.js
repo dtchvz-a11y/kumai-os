@@ -4,7 +4,7 @@ import { pedidoActivo, totalPedido, saldo, lunesDe, resumenCliente, rebanadasPed
 import { libroXlsx } from './xlsx.js';
 
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-export const CATEGORIAS_GASTO = ['Insumos', 'Empaque', 'Gas y luz', 'Transporte', 'Eventos', 'Comisiones', 'Equipo', 'Otros'];
+export const CATEGORIAS_GASTO = ['Insumos', 'Empaque', 'Gas y luz', 'Transporte', 'Eventos', 'Promociones', 'Comisiones', 'Equipo', 'Otros'];
 const esDeposito = c => c.tipo === 'deposito-rappi';
 export const esOtro = c => !!c.productoId; // venta de otra línea (pastelito, café): no es rebanada
 const mes = f => f.slice(0, 7);

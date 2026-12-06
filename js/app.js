@@ -18,11 +18,12 @@ import * as ventas from './vistas/ventas.js';
 import * as dinero from './vistas/dinero.js';
 import * as mas from './vistas/mas.js';
 import * as simulador from './vistas/simulador.js';
+import * as ruleta from './vistas/ruleta.js';
 import { entradaMotor } from './operacion.js';
 import { planificar } from './motor.js';
 
 const $ = id => document.getElementById(id);
-const VISTAS = { hoy, pedidos, produccion, inventario, ventas, dinero, mas, recetario, ajustes, simulador };
+const VISTAS = { hoy, pedidos, produccion, inventario, ventas, dinero, mas, recetario, ajustes, simulador, ruleta };
 const ETIQUETA_SYNC = {
   ok: () => 'Sincronizado', pendiente: r => `Pendiente ${r.pendientes}`, sincronizando: () => 'Sincronizando',
   'sin-conexion': r => (r.pendientes ? `Sin conexión · ${r.pendientes}` : 'Sin conexión'),
@@ -56,7 +57,7 @@ export const app = {
     $('tabbar').hidden = !listo; $('fab').hidden = !listo || !['hoy', 'pedidos'].includes(this.vista);
     $('fechaHoy').textContent = fechaLarga(this.hoy());
     $('view').innerHTML = listo ? VISTAS[this.vista].render(this) : carga.render(this);
-    for (const b of $('tabbar').querySelectorAll('button')) b.classList.toggle('active', b.dataset.vista === (['recetario', 'ajustes', 'simulador', 'inventario', 'dinero'].includes(this.vista) ? 'mas' : this.vista));
+    for (const b of $('tabbar').querySelectorAll('button')) b.classList.toggle('active', b.dataset.vista === (['recetario', 'ajustes', 'simulador', 'inventario', 'dinero', 'ruleta'].includes(this.vista) ? 'mas' : this.vista));
   },
   /** Si estás escribiendo en un campo, no se repinta hasta que sueltes el campo. */
   renderSuave() {
@@ -145,7 +146,7 @@ const acciones = {
   sync: a => (a.sync.transporte ? a.sincronizar(true) : (a.base.meta.cargaInicial ? (a.ir('ajustes'), a.toast('Configura la sincronización aquí')) : null)),
   cerrarModal: a => a.cerrarModal(),
 };
-const MODULOS = { app: { acciones }, hoy, pedidos, produccion, inventario, ventas, dinero, mas, recetario, ajustes, simulador, carga };
+const MODULOS = { app: { acciones }, hoy, pedidos, produccion, inventario, ventas, dinero, mas, recetario, ajustes, simulador, ruleta, carga };
 
 function despachar(tipo, ev) {
   const el = ev.target.closest(tipo === 'acciones' ? '[data-accion]' : '[data-entrada]');
