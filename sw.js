@@ -1,6 +1,6 @@
 // KUMAI OS · service worker: la app abre y funciona sin señal.
 // Al publicar cambios, sube VERSION: el celular descarga todo de nuevo y avisa que hay versión nueva.
-const VERSION = 'kumai-os-4-4-1';
+const VERSION = 'kumai-os-4-4-2';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/kumai.css',
   'fonts/chango-latin-400-normal.woff2', 'fonts/quicksand-latin-500-normal.woff2', 'fonts/quicksand-latin-700-normal.woff2',
@@ -12,7 +12,8 @@ const ARCHIVOS = [
 ];
 
 self.addEventListener('install', ev => {
-  ev.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)));
+  // cache:'reload' salta la caché HTTP del navegador (y de GitHub Pages, 10 min): así nunca se guarda un archivo de la versión anterior.
+  ev.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, { cache: 'reload' })))));
 });
 self.addEventListener('activate', ev => {
   ev.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
