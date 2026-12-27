@@ -32,6 +32,8 @@ const CATEGORIAS = [
   [/OTOÑO/, 'Otoño'], [/PREMIUM/, 'Premium'], [/TIER S/, 'Tier S'], [/EN VALIDACIÓN/, 'En validación'],
 ];
 
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
 export function leerRecetario(md) {
   const lineas = md.replace(/\r\n/g, '\n').split('\n');
   const avisos = [];
@@ -124,6 +126,10 @@ export function leerRecetario(md) {
   if (mp) out.precios = { molde: Number(mp[1]), moldePremium: Number(mp[2]) };
   const mpromo = md.match(/Precio promo:[^$]*\$(\d+)/);
   if (mpromo) out.precios.promo = Number(mpromo[1]);
+
+  // Precios que todavía no entran en vigor (v4.5): el .md ya trae los nuevos y dice desde cuándo y cuánto suben.
+  const mvig = md.match(/Precios vigentes desde el (\d{1,2}) de ([a-z]+) de (\d{4}): \+\$(\d+)/i), mes = mvig ? MESES.indexOf(mvig[2].toLowerCase()) + 1 : 0;
+  if (mes) out.precios.alza = { desde: `${mvig[3]}-${String(mes).padStart(2, '0')}-${mvig[1].padStart(2, '0')}`, monto: Number(mvig[4]) };
 
   // ---------- formatos de venta: bowl y pastel (v4.4) ----------
   const iFor = lineas.findIndex(l => /^# Formatos de venta/.test(l));

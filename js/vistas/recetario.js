@@ -254,7 +254,7 @@ export const acciones = {
     const g = await app.base.guardar('recetas', r);
     const activo = g.menu === 'operativo' && !g.archivada;
     const defs = [...DIRECTOS.map(pres => [pres, enDirecto(f.precios[pres])]), ['rappi', { Rappi: f.precios.rappi }]];
-    await app.base.guardarVarios('productos', defs.map(([pres, pr]) => ({ ...(app.producto(g.id, pres) || { id: `prod-${g.id}-${pres}`, recetaId: g.id, presentacion: pres }), precios: pr, activo, ...(pres === 'rebanada' ? { sinPromo: f.sinPromo } : {}) })));
+    await app.base.guardarVarios('productos', defs.map(([pres, pr]) => ({ ...(app.producto(g.id, pres) || { id: `prod-${g.id}-${pres}`, recetaId: g.id, presentacion: pres, ...(app.cfg().alza ? { alza: app.cfg().alza } : {}) }), precios: pr, activo, ...(pres === 'rebanada' ? { sinPromo: f.sinPromo } : {}) })));
     app.ui.recForm = null; app.render(); verReceta(app, g.id); app.toast('Receta guardada');
   },
 

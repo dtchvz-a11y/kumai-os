@@ -2,6 +2,7 @@
 import { esc } from '../util.js';
 import { pedidosDePrueba, lunesDe, ENTIDADES } from '../modelo.js';
 import { aplicarPreciosDeLista } from '../migraciones.js';
+import { ALZA } from '../semilla.js';
 
 const hora = ms => (ms ? new Date(ms).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'nunca');
 const FASE = { ok: 'Sincronizado', pendiente: 'Con cambios pendientes', sincronizando: 'Sincronizando', 'sin-conexion': 'Sin conexión', error: 'Con error', 'sin-configurar': 'Sin configurar: los datos viven solo en este equipo' };
@@ -50,6 +51,7 @@ export function render(app) {
   </div>
 
   <div class="taskday"><h3>Precios de lista</h3>
+    ${app.hoy() < ALZA.desde ? `<div class="alert soft"><div><b>El 1 de enero suben $${ALZA.monto} solos</b> en bowl, molde y pastel, con promo y Rappi. No los cambies a mano o subirían dos veces.</div></div>` : ''}
     <div class="tres"><div><label for="pReb">Bowl $</label><input id="pReb" type="number" inputmode="decimal" value="${cfg.precios.rebanada}"></div>
       <div><label for="pMol">Molde $</label><input id="pMol" type="number" inputmode="decimal" value="${cfg.precios.molde}"></div>
       <div><label for="pRap">Rappi $</label><input id="pRap" type="number" inputmode="decimal" value="${cfg.precios.rappi ?? cfg.precios.rebanada}"></div></div>
