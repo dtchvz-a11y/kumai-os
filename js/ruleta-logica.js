@@ -1,9 +1,9 @@
 // KUMAI OS · Ruleta de promociones: reglas puras (sin pantalla; corre en navegador y en Node)
 // Los gajos se ven del mismo tamaño; lo que decide el premio es el peso. Al llegar a su tope del día, un premio ya no sale.
 
-/** Premios recomendados (6-dic-2026): costo esperado ≈ $7 por cliente que gira, 8 % de una rebanada de $85.
- *  Costo = lo que cuesta cada vez que sale. Tiramisú gratis ≈ $43 (rebanada de $31–41 + 18 % de buffer).
- *  2x1 = $22: media rebanada, porque no todos los cupones regresan. */
+/** Premios recomendados (6-dic-2026): costo esperado ≈ $7 por cliente que gira, 8 % de un bowl de $85.
+ *  Costo = lo que cuesta cada vez que sale. Tiramisú gratis ≈ $43 (bowl operativo: $44–56 con buffer y empaque, Recetario v4.4).
+ *  2x1 = $22: medio bowl, porque no todos los cupones regresan. */
 export const PREMIOS_RECOMENDADOS = [
   { id: 'p1', texto: '$10 menos', detalle: 'Se descuenta de esta compra.', peso: 20, tope: 0, costo: 10, tipo: 'normal', color: 'terracota' },
   { id: 'p2', texto: '¡Casi!', detalle: 'Gracias por tu compra. Te esperamos el próximo domingo.', peso: 20, tope: 0, costo: 0, tipo: 'normal', color: 'crema' },
@@ -11,8 +11,8 @@ export const PREMIOS_RECOMENDADOS = [
   { id: 'p4', texto: 'Otra vuelta', detalle: 'Gira de nuevo, va por la casa.', peso: 10, tope: 0, costo: 0, tipo: 'vuelta', color: 'caramelo' },
   { id: 'p5', texto: 'Probadita', detalle: 'Prueba un sabor más de la vitrina.', peso: 12, tope: 0, costo: 7, tipo: 'normal', color: 'terracota' },
   { id: 'p6', texto: '15% en molde', detalle: '15% en tu próximo molde completo por pedido. Válido 30 días con este código.', peso: 10, tope: 0, costo: 0, tipo: 'cupon', color: 'crema' },
-  { id: 'p7', texto: '2x1 próxima visita', detalle: 'En tu próxima visita llévate 2 rebanadas por 1. Válido 30 días con este código.', peso: 8, tope: 3, costo: 22, tipo: 'cupon', color: 'canela' },
-  { id: 'p8', texto: 'Tiramisú gratis', detalle: 'Elige tu rebanada favorita de la vitrina.', peso: 2, tope: 1, costo: 43, tipo: 'normal', color: 'caramelo' },
+  { id: 'p7', texto: '2x1 próxima visita', detalle: 'En tu próxima visita llévate 2 bowls por 1. Válido 30 días con este código.', peso: 8, tope: 3, costo: 22, tipo: 'cupon', color: 'canela' },
+  { id: 'p8', texto: 'Tiramisú gratis', detalle: 'Elige tu bowl favorito de la vitrina.', peso: 2, tope: 1, costo: 43, tipo: 'normal', color: 'caramelo' },
 ];
 
 export const RULETA_INICIAL = { id: 'ruleta', premios: PREMIOS_RECOMENDADOS, minimo: 'Gira con tu compra desde $150', pin: '1234', sonido: true };

@@ -1,5 +1,5 @@
 // KUMAI OS · ajustes de datos entre versiones. Cada paso revisa antes de tocar: correrlo dos veces no cambia nada.
-import { PRESENTACION, UNIDAD_REAL } from './semilla.js';
+import { PRESENTACION, UNIDAD_REAL, enDirecto } from './semilla.js';
 import { canon, sumarDias } from './util.js';
 import { MOSTRADOR_INICIAL } from './motor.js';
 
@@ -71,19 +71,71 @@ export async function migrar(base, { semilla = null } = {}) {
       } catch (e) { /* se intenta en el siguiente arranque */ }
     }
   }
+  // 8. Bowl de 12 oz y pastel KUMAI (Recetario v4.4.1, aprobado por Griz el 27-dic-2026). Una sola vez: la marca es config.formatos.
+  if (semilla && !base.get('config', 'config').formatos) {
+    let s = null;
+    try { s = await semilla(); } catch (e) { /* se intenta en el siguiente arranque */ }
+    if (s && s.config.formatos) { await altaDeFormatos(base, s); hechos.push('bowl y pastel'); }
+  }
   return hechos;
+}
+
+/** Productos de pastel, precios de Rappi del bowl, sabores sin promo y vida de venta. Respeta lo que Griz haya cambiado a mano. */
+async function altaDeFormatos(base, s) {
+  const c = base.get('config', 'config'), pv = c.precios || {}, pn = s.config.precios;
+  const deSemilla = new Map(s.productos.map(p => [p.id, p])), prods = [];
+  for (const r of base.lista('recetas')) {
+    if (r.tipo !== 'sabor') continue;
+    for (const [pres, lista] of [['pastel', pn.pastel], ['pastelx', pn.pastelEspecial]]) {
+      const id = `prod-${r.id}-${pres}`;
+      if (base.get('productos', id)) continue;
+      const d = deSemilla.get(id);
+      prods.push({ id, recetaId: r.id, presentacion: pres, precios: d ? d.precios : enDirecto(lista), activo: r.menu === 'operativo' && !r.archivada });
+    }
+  }
+  for (const p of base.lista('productos')) {
+    if (p.presentacion === 'rappi' && p.precios.Rappi === 90) prods.push({ ...p, precios: { Rappi: pn.rappi } });
+    if (p.presentacion === 'rappi' && p.precios.Rappi === 100) prods.push({ ...p, precios: { Rappi: pn.rappiPremium } });
+    if (p.presentacion === 'rebanada' && (deSemilla.get(p.id) || {}).sinPromo && p.sinPromo === undefined) prods.push({ ...p, sinPromo: true });
+  }
+  await base.guardarVarios('productos', prods);
+  // Vida de venta: 3 días solo la fruta. Oreo no traía dato propio; Biscoff traía 3 en su nota.
+  const recetas = [];
+  for (const n of s.recetas) {
+    const r = n.tipo === 'sabor' && base.get('recetas', n.id);
+    if (!r || r.deleted) continue;
+    const nota = /Vida de venta:\s*3\s*d[ií]as/i, vieja = (r.notas || []).some(x => nota.test(x)) && !(n.notas || []).some(x => nota.test(x));
+    if (r.vidaVentaDias && !(vieja && r.vidaVentaDias === 3)) continue;
+    const nueva = (n.notas || []).find(x => /Vida de venta:/i.test(x));
+    recetas.push({ ...r, vidaVentaDias: n.vidaVentaDias, notas: vieja && nueva ? r.notas.map(x => (nota.test(x) ? nueva : x)) : r.notas });
+  }
+  await base.guardarVarios('recetas', recetas);
+  // Lo ya armado de Oreo y Biscoff también gana sus días.
+  const R = base.porId('recetas'), cambiadas = new Set(recetas.map(r => r.id));
+  const lotes = base.lista('lotes').filter(l => l.tipo === 'producto' && l.disponible > 0 && cambiadas.has(l.recetaId))
+    .map(l => ({ ...l, caducidad: sumarDias(l.fechaProduccion, R.get(l.recetaId).vidaVentaDias) })).filter(l => l.caducidad > base.get('lotes', l.id).caducidad);
+  if (lotes.length) await base.guardarVarios('lotes', lotes);
+  const precios = { ...pv, pastel: pn.pastel, pastelEspecial: pn.pastelEspecial };
+  if (pv.rappi === 90) precios.rappi = pn.rappi;
+  if (pv.rappiPremium === 100) precios.rappiPremium = pn.rappiPremium;
+  // De la v4.3.1 a la v4.4.1 no hay más cambios que estos: el recetario de la app queda al día.
+  await base.guardar('config', { ...c, precios, formatos: s.config.formatos, ...(c.recetarioVersion === '4.3.1' ? { recetarioVersion: s.config.recetarioVersion } : {}) });
 }
 
 /**
  * Cambia los precios de lista de todos los sabores de un jalón (Ajustes → Precios de lista).
- * Un sabor es premium si hoy su rebanada cuesta lo que marca el precio premium vigente.
+ * Un sabor es premium si hoy su bowl cuesta lo que marca el precio premium vigente.
+ * El pastel solo cambia en los sabores que están a precio de lista: los más caros (Frutos Rojos) se quedan como están.
+ * Devuelve cuántos sabores cambió.
  */
 export async function aplicarPreciosDeLista(base, nuevos) {
   const cfg = base.get('config', 'config');
   const viejo = cfg.precios;
   const prods = [];
+  let sabores = 0;
   for (const r of base.lista('recetas')) {
     if (r.tipo !== 'sabor') continue;
+    sabores++;
     const de = pres => base.lista('productos').find(p => p.recetaId === r.id && p.presentacion === pres);
     const reb = de('rebanada'), mol = de('molde'), rap = de('rappi');
     const premium = reb && reb.precios.WhatsApp >= viejo.premium;
@@ -91,8 +143,12 @@ export async function aplicarPreciosDeLista(base, nuevos) {
     if (reb) prods.push({ ...reb, precios: { WhatsApp: pr, Mostrador: pr, Evento: pr } });
     if (mol) prods.push({ ...mol, precios: { WhatsApp: pm, Mostrador: pm, Evento: pm } });
     if (rap) prods.push({ ...rap, precios: { Rappi: pp } });
+    for (const [pres, k] of [['pastel', 'pastel'], ['pastelx', 'pastelEspecial']]) {
+      const p = de(pres);
+      if (p && nuevos[k] && p.precios.WhatsApp === viejo[k]) prods.push({ ...p, precios: enDirecto(nuevos[k]) });
+    }
   }
   await base.guardarVarios('productos', prods);
   await base.guardar('config', { ...cfg, precios: { ...viejo, ...nuevos } });
-  return prods.length;
+  return sabores;
 }

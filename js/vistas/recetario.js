@@ -1,17 +1,18 @@
 // KUMAI OS · Recetario editable: sabores, insumos, preparaciones base e importador del .md
 import { esc, dinero, clonar } from '../util.js';
-import { costoReceta, costoBase, costoUnidadBase, margen, ID_BASE_CREMA, ID_BASE_SOLETAS } from '../costeo.js';
+import { costoReceta, costoFormatos, costoBase, costoUnidadBase, margen, ID_BASE_CREMA, ID_BASE_SOLETAS } from '../costeo.js';
 import { leerRecetario } from '../recetario-md.js';
-import { construirSemilla, compararConActual, idReceta } from '../semilla.js';
+import { construirSemilla, compararConActual, idReceta, enDirecto } from '../semilla.js';
 import { vidaVenta } from '../motor.js';
+import { precioPromo } from '../modelo.js';
 
 const CATS = ['Café', 'Fruta', 'Cítrico', 'Galleta', 'Tendencia', 'Permanente', 'Invierno', 'Primavera', 'Verano', 'Otoño', 'Premium', 'Tier S', 'En validación'];
 const MODO = { batch: 'Bote del batch + grenetina', soletas: 'Soletas caseras', fijo: 'Costo fijo por molde' };
 const n2 = v => Math.round(v * 100) / 100;
 const estado = app => app.ui.rec || (app.ui.rec = { sub: 'sabores' });
+const DIRECTOS = ['rebanada', 'molde', 'pastel', 'pastelx'];
 const precios = (app, r) => ({
-  rebanada: (app.producto(r.id, 'rebanada') || { precios: {} }).precios.WhatsApp ?? 0,
-  molde: (app.producto(r.id, 'molde') || { precios: {} }).precios.WhatsApp ?? 0,
+  ...Object.fromEntries(DIRECTOS.map(pres => [pres, (app.producto(r.id, pres) || { precios: {} }).precios.WhatsApp ?? 0])),
   rappi: (app.producto(r.id, 'rappi') || { precios: {} }).precios.Rappi ?? 0,
 });
 
@@ -30,11 +31,11 @@ export function render(app) {
 }
 
 function filaSabor(app, r) {
-  const c = costoReceta(r, app.ctx()), p = precios(app, r);
-  const m = margen(p.rebanada, c.rebanada).pct;
+  const c = costoReceta(r, app.ctx()), p = precios(app, r), bowl = costoFormatos(r, app.ctx()).bowl;
+  const m = margen(p.rebanada, bowl).pct;
   return `<div class="recrow" data-accion="recetario.ver" data-id="${esc(r.id)}"><span class="nro">${r.num}</span>
     <div class="crece"><b>${esc(r.nombre)}</b><span>${esc(r.categoria || '')}${p.rebanada >= (app.cfg().precios || {}).premium ? ' · Premium' : ''}${r.validacion ? ' · en validación' : ''}${r.archivada ? ' · archivada' : ''}</span></div>
-    <div class="der"><span class="num">${dinero(c.molde)}</span><small>${m}% · ${dinero(Math.round(c.rebanada))}/reb</small></div></div>`;
+    <div class="der"><span class="num">${dinero(c.molde)}</span><small>${m}% · ${dinero(Math.round(bowl))}/bowl</small></div></div>`;
 }
 
 function saboresHtml(app) {
@@ -48,10 +49,10 @@ function saboresHtml(app) {
   const otros = app.base.lista('productos').filter(p => p.linea === 'otros');
   if (otros.length) h += `<div class="taskday"><h3>Otras líneas · en prueba</h3>${otros.map(p => {
     const pr = p.precios.Mostrador ?? Object.values(p.precios)[0] ?? 0, m = pr ? Math.round((pr - (p.costo || 0)) / pr * 100) : 0;
-    return `<div class="recrow"><div class="crece"><b>${esc(p.nombre)}</b><span>${esc(p.presentacion || '')}${p.precios.Rappi ? ` · Rappi ${dinero(p.precios.Rappi)}` : ''}${p.conRebanada ? ' · + 1 rebanada' : ''}</span></div>
-      <div class="der"><input type="number" inputmode="decimal" min="0" value="${pr}" style="width:84px;padding:8px;text-align:right" data-entrada="recetario.precioOtro" data-id="${esc(p.id)}" aria-label="Precio de ${esc(p.nombre)}"><small>costo ${dinero(p.costo || 0)}${p.conRebanada ? ' + reb.' : ` · ${m}%`}</small></div></div>`;
+    return `<div class="recrow"><div class="crece"><b>${esc(p.nombre)}</b><span>${esc(p.presentacion || '')}${p.precios.Rappi ? ` · Rappi ${dinero(p.precios.Rappi)}` : ''}${p.conRebanada ? ' · + 1 bowl' : ''}</span></div>
+      <div class="der"><input type="number" inputmode="decimal" min="0" value="${pr}" style="width:84px;padding:8px;text-align:right" data-entrada="recetario.precioOtro" data-id="${esc(p.id)}" aria-label="Precio de ${esc(p.nombre)}"><small>costo ${dinero(p.costo || 0)}${p.conRebanada ? ' + bowl' : ` · ${m}%`}</small></div></div>`;
   }).join('')}<div class="mini">Costos de las fichas de MVP, con buffer y empaque. Cambia el precio aquí; aplica a mostrador, eventos y WhatsApp.</div></div>`;
-  h += `<div class="mini">Costo por molde con ingredientes, sin buffer, igual que en Recetario_KUMAI v${esc(app.cfg().recetarioVersion || '—')}. El margen es el de la rebanada en venta directa.</div>
+  h += `<div class="mini">Costo por molde con ingredientes, sin buffer, igual que en Recetario_KUMAI v${esc(app.cfg().recetarioVersion || '—')}. El margen y el costo por bowl ya traen buffer y empaque.</div>
     <div class="acciones"><button class="secondary" data-accion="recetario.nueva">Nueva receta</button>
     <label class="secondary" style="display:block;text-align:center;border-radius:12px;padding:13px 16px;margin:0;font-size:14px;cursor:pointer;background:var(--sup2);color:var(--t1)">Importar Recetario_KUMAI.md
       <input type="file" accept=".md,.txt,text/markdown,text/plain" data-entrada="recetario.archivo" hidden></label></div>`;
@@ -97,32 +98,37 @@ function basesHtml(app) {
 
 // ---------- detalle de un sabor ----------
 function detalleHtml(app, r) {
-  const ctx = app.ctx(), cfg = app.cfg(), c = costoReceta(r, ctx), p = precios(app, r);
-  const fila = (canal, precio, costo, costoBuf, com = 0) => {
-    const a = margen(precio, costo, com), b = margen(precio, costoBuf, com);
-    return `<tr><td>${canal}<small>con buffer ${cfg.bufferPct}%: ${dinero(n2(b.utilidad))} · ${b.pct}%</small></td><td class="r">${dinero(precio)}</td><td class="r">${dinero(n2(a.utilidad))}</td><td class="r"><b>${a.pct}%</b></td></tr>`;
+  const ctx = app.ctx(), cfg = app.cfg(), c = costoReceta(r, ctx), p = precios(app, r), cf = costoFormatos(r, ctx);
+  const promo = precioPromo(cfg.precios, p.rebanada, (app.producto(r.id, 'rebanada') || {}).sinPromo);
+  const fila = (canal, precio, costo, com = 0) => {
+    const a = margen(precio, costo, com);
+    return `<tr><td>${canal}<small>costo ${dinero(n2(costo))}</small></td><td class="r">${dinero(precio)}</td><td class="r">${dinero(n2(a.utilidad))}</td><td class="r"><b>${a.pct}%</b></td></tr>`;
   };
   return `<h3>#${r.num} ${esc(r.nombre)}</h3>
     <div><span class="tag ${r.menu === 'operativo' ? 'OP' : ''}">${r.menu === 'operativo' ? 'Menú operativo' : 'Menú de reserva'}</span> ${r.categoria && !(r.validacion && /validaci/i.test(r.categoria)) ? `<span class="tag">${esc(r.categoria)}</span>` : ''}
       ${r.edicion ? ` <span class="tag Evento">Edición limitada · ${esc(r.edicion)}</span>` : ''}${r.validacion ? ' <span class="tag aviso">En validación</span>' : ''}${r.alergeno ? ` <span class="tag aviso">${esc(r.alergeno)}</span>` : ''}${r.archivada ? ' <span class="tag">Archivada</span>' : ''}</div>
     ${r.descripcion ? `<p class="mini" style="margin:10px 0 0">${esc(r.descripcion)}</p>` : ''}
     <div class="grid2" style="margin-top:14px"><div class="stat"><div class="n">${dinero(c.molde)}</div><div class="l">Costo por molde</div></div>
-      <div class="stat"><div class="n">${dinero(Math.round(c.rebanada))}</div><div class="l">Por rebanada · ${c.rebanadas} por molde</div></div></div>
-    <div class="mini" style="margin-top:8px">Con buffer operativo de ${cfg.bufferPct}%: ${dinero(Math.round(c.moldeConBuffer))} por molde · ${dinero(n2(c.rebanadaConBuffer))} por rebanada.</div>
+      <div class="stat"><div class="n">${dinero(Math.round(cf.bowl))}</div><div class="l">Por bowl, con empaque · ${c.rebanadas} por bote</div></div></div>
+    <div class="mini" style="margin-top:8px">Con buffer operativo de ${cfg.bufferPct}%: ${dinero(Math.round(c.moldeConBuffer))} por molde · ${dinero(Math.round(cf.pastel))} el pastel, con empaque y listón.</div>
     <div class="cintillo">Componentes</div>
     <table class="tabla">${c.componentes.map(x => `<tr><td><b>${esc(x.nombre)}</b><small>${esc(x.detalle || '')}</small>${x.modo !== 'fijo' ? `<small>${MODO[x.modo]}: se calcula desde los insumos.</small>` : ''}${x.rango ? `<small>El recetario da ${dinero(x.rango[0])}–${x.rango[1]}; aquí va el tope.</small>` : ''}</td><td class="r">${dinero(Math.round(x.costoCalc))}</td></tr>`).join('')}
       <tr class="total"><td>Molde</td><td class="r">${dinero(c.molde)}</td></tr></table>
-    <div class="cintillo">Margen por canal</div>
-    <table class="tabla"><tr><th>Canal</th><th class="r">Precio</th><th class="r">Utilidad</th><th class="r">Margen</th></tr>
-      ${fila('Rebanada directa', p.rebanada, c.rebanada, c.rebanadaConBuffer)}
-      ${fila('Molde completo', p.molde, c.molde, c.moldeConBuffer)}
-      ${fila(`Porción Rappi (−${cfg.comisionRappiPct}%)`, p.rappi, c.rebanada, c.rebanadaConBuffer, cfg.comisionRappiPct)}</table>
+    <div class="cintillo">Margen por formato</div>
+    <table class="tabla"><tr><th>Formato</th><th class="r">Precio</th><th class="r">Utilidad</th><th class="r">Margen</th></tr>
+      ${fila('Bowl directo', p.rebanada, cf.bowl)}
+      ${promo ? fila('Bowl promo', promo, cf.bowl) : ''}
+      ${fila(`Bowl Rappi (−${cfg.comisionRappiPct}%)`, p.rappi, cf.bowl, cfg.comisionRappiPct)}
+      ${fila('Molde completo', p.molde, cf.molde)}
+      ${fila('Pastel KUMAI', p.pastel, cf.pastel)}
+      ${fila('Pastel personalizado o exprés', p.pastelx, cf.pastel)}</table>
+    <div class="mini">Los costos ya traen el buffer de ${cfg.bufferPct}%; bowl y pastel, también su empaque.${promo || p.rebanada >= (cfg.precios || {}).premium ? '' : ' Este sabor no entra en la promo.'}</div>
     <div class="cintillo">Datos de producción</div>
     <div class="insumorow"><span>Grenetina</span><span class="folio">${r.grenetinaG != null ? `${r.grenetinaG} g · ${Math.ceil(r.grenetinaG / 5)} cubos` : '—'}</span></div>
     <div class="insumorow"><span>Peso de la crema al molde</span><span class="folio">${r.pesoRango ? `${r.pesoRango[0]}–${r.pesoRango[1]} g` : 'sin dato'}</span></div>
     <div class="insumorow"><span>Crema</span><span class="folio">${r.sinBatch ? 'Base propia (sin batch)' : '1 bote del batch'}</span></div>
     <div class="insumorow"><span>Vida en vitrina</span><span class="folio">${vidaVenta(r)} días</span></div>
-    <div class="insumorow"><span>Base</span><span class="folio">${r.usaSoletas ? `${cfg.soletasPorMolde} soletas` : 'Sin soletas'}</span></div>
+    <div class="insumorow"><span>Base</span><span class="folio">${r.usaSoletas ? `${cfg.soletasPorMolde} soletas · en bowl, 3 discos por pieza` : 'Sin soletas'}</span></div>
     ${r.pasos && r.pasos.length ? `<details style="margin-top:14px"><summary>Procedimiento · ${r.pasos.length} pasos</summary><ol>${r.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ol></details>` : ''}
     ${r.notas && r.notas.length ? `<details><summary>Notas · ${r.notas.length}</summary><ul>${r.notas.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
     <div class="acciones" style="margin-top:18px">
@@ -141,9 +147,12 @@ function formHtml(app) {
     <label for="rNombre">Nombre en el menú</label><input id="rNombre" value="${esc(r.nombre)}" data-entrada="recetario.campo" data-campo="nombre">
     <div class="dos"><div><label for="rCat">Categoría</label><select id="rCat" data-entrada="recetario.campo" data-campo="categoria">${[...new Set([r.categoria, ...CATS])].filter(Boolean).map(c => `<option ${c === r.categoria ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
       <div><label for="rMenu">Menú</label><select id="rMenu" data-entrada="recetario.campo" data-campo="menu"><option value="operativo" ${r.menu === 'operativo' ? 'selected' : ''}>Operativo</option><option value="reserva" ${r.menu !== 'operativo' ? 'selected' : ''}>Reserva</option></select></div></div>
-    <div class="tres"><div><label for="rPR">Rebanada $</label><input id="rPR" type="number" inputmode="decimal" value="${f.precios.rebanada}" data-entrada="recetario.precio" data-campo="rebanada"></div>
+    <div class="tres"><div><label for="rPR">Bowl $</label><input id="rPR" type="number" inputmode="decimal" value="${f.precios.rebanada}" data-entrada="recetario.precio" data-campo="rebanada"></div>
       <div><label for="rPM">Molde $</label><input id="rPM" type="number" inputmode="decimal" value="${f.precios.molde}" data-entrada="recetario.precio" data-campo="molde"></div>
       <div><label for="rPP">Rappi $</label><input id="rPP" type="number" inputmode="decimal" value="${f.precios.rappi}" data-entrada="recetario.precio" data-campo="rappi"></div></div>
+    <div class="dos"><div><label for="rPK">Pastel $</label><input id="rPK" type="number" inputmode="decimal" value="${f.precios.pastel}" data-entrada="recetario.precio" data-campo="pastel"></div>
+      <div><label for="rPX">Pastel personalizado $</label><input id="rPX" type="number" inputmode="decimal" value="${f.precios.pastelx}" data-entrada="recetario.precio" data-campo="pastelx"></div></div>
+    <label><input type="checkbox" style="width:auto;margin-right:8px" ${f.sinPromo ? 'checked' : ''} data-entrada="recetario.sinPromo">Sin precio promo</label>
     <div class="tres"><div><label for="rG">Grenetina g</label><input id="rG" type="number" inputmode="decimal" value="${r.grenetinaG ?? ''}" data-entrada="recetario.numero" data-campo="grenetinaG"></div>
       <div><label for="rP0">Peso mín g</label><input id="rP0" type="number" inputmode="numeric" value="${r.pesoRango ? r.pesoRango[0] : ''}" data-entrada="recetario.peso" data-i="0"></div>
       <div><label for="rP1">Peso máx g</label><input id="rP1" type="number" inputmode="numeric" value="${r.pesoRango ? r.pesoRango[1] : ''}" data-entrada="recetario.peso" data-i="1"></div></div>
@@ -180,7 +189,7 @@ function abrirForm(app, r) {
     };
   }
   const cp = app.cfg().precios;
-  app.ui.recForm = { nueva, r: clonar(r), precios: nueva ? { rebanada: cp.rebanada, molde: cp.molde, rappi: cp.rebanada } : precios(app, r) };
+  app.ui.recForm = { nueva, r: clonar(r), sinPromo: !nueva && !!(app.producto(r.id, 'rebanada') || {}).sinPromo, precios: nueva ? { rebanada: cp.rebanada, molde: cp.molde, rappi: cp.rappi, pastel: cp.pastel, pastelx: cp.pastelEspecial } : precios(app, r) };
   app.modal(formHtml(app));
 }
 
@@ -244,8 +253,8 @@ export const acciones = {
     if (r.pesoRango && !(r.pesoRango[0] > 0 && r.pesoRango[1] > 0)) r.pesoRango = null;
     const g = await app.base.guardar('recetas', r);
     const activo = g.menu === 'operativo' && !g.archivada;
-    const defs = [['rebanada', { WhatsApp: f.precios.rebanada, Mostrador: f.precios.rebanada, Evento: f.precios.rebanada }], ['molde', { WhatsApp: f.precios.molde, Mostrador: f.precios.molde, Evento: f.precios.molde }], ['rappi', { Rappi: f.precios.rappi }]];
-    await app.base.guardarVarios('productos', defs.map(([pres, pr]) => ({ ...(app.producto(g.id, pres) || { id: `prod-${g.id}-${pres}`, recetaId: g.id, presentacion: pres }), precios: pr, activo })));
+    const defs = [...DIRECTOS.map(pres => [pres, enDirecto(f.precios[pres])]), ['rappi', { Rappi: f.precios.rappi }]];
+    await app.base.guardarVarios('productos', defs.map(([pres, pr]) => ({ ...(app.producto(g.id, pres) || { id: `prod-${g.id}-${pres}`, recetaId: g.id, presentacion: pres }), precios: pr, activo, ...(pres === 'rebanada' ? { sinPromo: f.sinPromo } : {}) })));
     app.ui.recForm = null; app.render(); verReceta(app, g.id); app.toast('Receta guardada');
   },
 
@@ -315,6 +324,7 @@ export const entradas = {
     await app.base.guardar('productos', { ...p, precios });
   },
   campo: (app, d, el) => { app.ui.recForm.r[d.campo] = el.value; },
+  sinPromo: (app, d, el) => { app.ui.recForm.sinPromo = el.checked; },
   check: (app, d, el) => { app.ui.recForm.r[d.campo] = el.checked; },
   numero: (app, d, el) => { app.ui.recForm.r[d.campo] = el.value === '' ? null : Number(el.value); if (d.campo === 'grenetinaG') refrescarTotal(app); },
   precio: (app, d, el) => { app.ui.recForm.precios[d.campo] = Number(el.value) || 0; },

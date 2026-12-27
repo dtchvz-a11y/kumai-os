@@ -2,7 +2,7 @@
 import { esc, dinero, ymd, sumarDias, fechaCorta, fechaLarga, fechaHumana, deYmd } from '../util.js';
 import {
   CANALES, ESTATUS, ESTATUS_ETIQUETA, PRESENTACIONES, siguienteFolio, totalPedido, totalLineas, pagado, saldo, estadoPago,
-  moldesPedido, pedidoActivo, pedidoAbierto, textoLinea, normalizarTelefono, precioPromo,
+  moldesPedido, pedidoActivo, pedidoAbierto, textoLinea, normalizarTelefono, precioPromo, porcionesDe,
 } from '../modelo.js';
 import { mensajeConfirmacion, mensajeRecordatorio, mensajeSaldo, enlaceWhatsApp } from '../plantillas.js';
 import { cabePedido } from '../motor.js';
@@ -125,13 +125,13 @@ function promoHtml(app) {
   if (f.canal === 'Rappi' || !promo) return '';
   return `<div class="chips" style="margin-top:12px"><button type="button" class="chip ${f.promo ? 'on' : ''}" data-accion="pedidos.formPromo">Precio promo ${dinero(promo)} · Andador y amigos</button></div>
     ${f.promo ? `<label style="text-transform:none;letter-spacing:0;font-size:14px;color:var(--t1);margin:8px 0 0"><input type="checkbox" id="fAmigo" ${f.amigo ? 'checked' : ''} data-entrada="pedidos.amigo" style="width:auto;margin-right:10px">Recordar como amigo/a: el promo se pone solo en sus pedidos</label>
-      <div class="smallnote">Solo rebanadas sencillas. Premium y moldes completos quedan a su precio.</div>` : ''}`;
+      <div class="smallnote">Solo bowls sencillos. Premium, sabores sin promo, moldes completos y pasteles quedan a su precio.</div>` : ''}`;
 }
 
-/** Precio de una línea: el de lista, o el promo si está activo y aplica (rebanada sencilla, fuera de Rappi). */
+/** Precio de una línea: el de lista, o el promo si está activo y aplica (bowl sencillo, fuera de Rappi). */
 function precioLinea(app, recetaId, pres, canal, promoActivo) {
   const lista = precioDe(app, recetaId, pres, canal);
-  const promo = promoActivo && pres === 'rebanada' && canal !== 'Rappi' ? precioPromo(app.cfg().precios, lista) : null;
+  const promo = promoActivo && pres === 'rebanada' && canal !== 'Rappi' ? precioPromo(app.cfg().precios, lista, (app.producto(recetaId, pres) || {}).sinPromo) : null;
   return { lista, precio: promo ?? lista, promo: promo !== null };
 }
 
@@ -160,10 +160,11 @@ function saboresHtml(app) {
   const pres = f.canal === 'Rappi' ? 'rappi' : f.pres;
   const conCantidad = new Set(Object.entries(f.cant).filter(([, n]) => n).map(([k]) => k.split('|')[0]));
   const sabores = app.sabores().filter(r => f.verReserva || r.menu === 'operativo' || conCantidad.has(r.id));
-  let h = f.canal === 'Rappi' ? '' : `<div class="seg">${['rebanada', 'molde'].map(p => `<button type="button" class="${f.pres === p ? 'on' : ''}" data-accion="pedidos.formPres" data-pres="${p}">${p === 'rebanada' ? 'Rebanadas' : 'Moldes completos'}</button>`).join('')}</div>`;
+  let h = f.canal === 'Rappi' ? '' : `<div class="seg">${[['rebanada', 'Bowls'], ['molde', 'Moldes'], ['pastel', 'Pasteles'], ['pastelx', 'Pastel esp.']].map(([p, t]) => `<button type="button" class="${f.pres === p ? 'on' : ''}" data-accion="pedidos.formPres" data-pres="${p}">${t}</button>`).join('')}</div>
+    ${f.pres === 'pastelx' ? '<div class="smallnote">Pastel personalizado o exprés. Anota la dedicatoria o el cambio en Notas.</div>' : ''}`;
   h += sabores.map(r => {
     const n = f.cant[r.id + '|' + pres] || 0;
-    const otras = Object.entries(f.cant).filter(([k, v]) => v && k.startsWith(r.id + '|') && !k.endsWith('|' + pres)).map(([k, v]) => `${v} ${PRESENTACIONES[k.split('|')[1]].plural}`);
+    const otras = Object.entries(f.cant).filter(([k, v]) => v && k.startsWith(r.id + '|') && !k.endsWith('|' + pres)).map(([k, v]) => { const x = PRESENTACIONES[k.split('|')[1]]; return `${v} ${v === 1 ? x.etiqueta.charAt(0).toLowerCase() + x.etiqueta.slice(1) : x.plural}`; });
     return `<div class="saborrow"><div class="crece"><b>${esc(r.nombre)}</b><span>${dinero(f.precioFijo[r.id + '|' + pres] ?? precioLinea(app, r.id, pres, f.canal, f.promo).precio)}${r.validacion ? ' · en validación' : ''}${otras.length ? ' · + ' + esc(otras.join(', ')) : ''}</span></div>
       <div class="paso"><button type="button" data-accion="pedidos.menos" data-id="${r.id}" aria-label="Quitar ${esc(r.nombre)}">−</button><output class="${n ? '' : 'cero'}">${n}</output><button type="button" data-accion="pedidos.mas" data-id="${r.id}" aria-label="Agregar ${esc(r.nombre)}">+</button></div></div>`;
   }).join('');
@@ -276,12 +277,12 @@ export const acciones = {
 
   formCanal: (app, d) => {
     const f = app.ui.form, antes = f.canal; f.canal = d.canal;
-    if ((antes === 'Rappi') !== (f.canal === 'Rappi')) { // Rappi solo vende porciones
+    if ((antes === 'Rappi') !== (f.canal === 'Rappi')) { // Rappi solo vende bowls
       const nueva = {};
       for (const [k, n] of Object.entries(f.cant)) {
         const [id, pres] = k.split('|');
         const destino = f.canal === 'Rappi' ? 'rappi' : (pres === 'rappi' ? 'rebanada' : pres);
-        nueva[id + '|' + destino] = (nueva[id + '|' + destino] || 0) + n * (f.canal === 'Rappi' && pres === 'molde' ? 5 : 1);
+        nueva[id + '|' + destino] = (nueva[id + '|' + destino] || 0) + n * (f.canal === 'Rappi' ? porcionesDe(pres) : 1);
       }
       f.cant = nueva; f.precioFijo = {};
     }
@@ -296,7 +297,7 @@ export const acciones = {
   formPres: (app, d) => { app.ui.form.pres = d.pres; refrescarForm(app); },
   formPromo: app => {
     const f = app.ui.form; f.promo = !f.promo;
-    for (const k of Object.keys(f.precioFijo)) if (k.endsWith('|rebanada')) delete f.precioFijo[k]; // al cambiar el promo, las rebanadas se recalculan
+    for (const k of Object.keys(f.precioFijo)) if (k.endsWith('|rebanada')) delete f.precioFijo[k]; // al cambiar el promo, los bowls se recalculan
     pintarPromo(app);
   },
   mas: (app, d) => { const f = app.ui.form, k = d.id + '|' + (f.canal === 'Rappi' ? 'rappi' : f.pres); f.cant[k] = (f.cant[k] || 0) + 1; refrescarForm(app); },
@@ -332,7 +333,7 @@ export const acciones = {
 
   async estatus(app, d) {
     const p = app.base.get('pedidos', d.id);
-    if (d.estatus === 'entregado') await entregarPedido(app.base, p, app.hoy(), app.cfg().rebanadasPorMolde); // sus rebanadas salen de la vitrina
+    if (d.estatus === 'entregado') await entregarPedido(app.base, p, app.hoy(), app.cfg().rebanadasPorMolde); // lo entregado sale de la vitrina o de lo armado
     else await app.base.guardar('pedidos', { ...p, estatus: d.estatus });
     app.render(); verPedido(app, d.id);
   },

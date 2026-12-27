@@ -125,6 +125,38 @@ export function leerRecetario(md) {
   const mpromo = md.match(/Precio promo:[^$]*\$(\d+)/);
   if (mpromo) out.precios.promo = Number(mpromo[1]);
 
+  // ---------- formatos de venta: bowl y pastel (v4.4) ----------
+  const iFor = lineas.findIndex(l => /^# Formatos de venta/.test(l));
+  if (iFor >= 0) {
+    const f = out.formatos = { sabores: {}, bowl: {}, pastel: {} };
+    let cual = null;
+    const pesos = t => { const m = String(t).replace(/,/g, '').match(/\$(\d+(?:\.\d+)?)/); return m ? Number(m[1]) : null; };
+    for (let i = iFor + 1; i < lineas.length && !/^# /.test(lineas[i]); i++) {
+      const l = lineas[i];
+      if (/^## /.test(l)) { cual = /Bowl/i.test(l) ? 'bowl' : /Pastel/i.test(l) ? 'pastel' : null; continue; }
+      if (!cual) continue;
+      const lista = cual === 'bowl' ? l.match(/Precio regular \$(\d+).*?Premium \$(\d+).*?Rappi \$(\d+).*?Premium \$(\d+)/) : l.match(/Regular \$(\d+).*?exprés \$(\d+)/);
+      if (lista && f[cual].precio == null) {
+        Object.assign(f[cual], cual === 'bowl' ? { precio: Number(lista[1]), premium: Number(lista[2]), rappi: Number(lista[3]), rappiPremium: Number(lista[4]) } : { precio: Number(lista[1]), especial: Number(lista[2]) });
+        continue;
+      }
+      if (!esFilaTabla(l)) continue;
+      const crudo = celdas(l), c = crudo.map(limpia), n = c[0].match(/^(\d+)\.\s/);
+      if (n && c.length >= 6) {
+        const x = f.sabores[Number(n[1])] = f.sabores[Number(n[1])] || {};
+        if (cual === 'bowl') x.bowl = { costo: pesos(c[1]), precio: pesos(c[2]), rappi: pesos(c[6]), sinPromo: /sin promo/i.test(c[5]) };
+        else { x.pastel = { costo: pesos(c[1]), precio: pesos(c[3]), especial: pesos(c[6]) }; x.fruta = /🍓/u.test(c[0]); }
+        continue;
+      }
+      let m;
+      if (cual === 'bowl' && /^Bowl con tapa/.test(c[0])) f.bowl.empaque = pesos(c[c.length - 1]);
+      if (cual === 'bowl' && (m = c[0].match(/^(\d+) discos de soletilla/))) f.bowl.discos = Number(m[1]);
+      if (cual === 'pastel' && /^Borde de soletillas/.test(c[0]) && (m = c[1].match(/^(\d+) pzas/))) f.pastel.soletasBorde = Number(m[1]);
+      if (cual === 'pastel' && /^Empaque/.test(c[0])) f.pastel.empaque = pesos(c[2]);
+      if (cual === 'pastel' && /^Listón/.test(c[0]) && c.length === 3 && pesos(c[2]) != null) f.pastel.liston = pesos(c[2]);
+    }
+  }
+
   // ---------- otras líneas (no tiramisú): tabla de la sección "Otras líneas" ----------
   out.otros = [];
   const iOtros = lineas.findIndex(l => /^# Otras líneas/.test(l));

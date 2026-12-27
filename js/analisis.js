@@ -1,6 +1,6 @@
 // KUMAI OS · análisis de ventas, clientes, eventos y dinero (funciones puras sobre listas de registros).
 import { sumarDias, diasEntre, deYmd } from './util.js';
-import { pedidoActivo, totalPedido, saldo, lunesDe, resumenCliente, rebanadasPedido } from './modelo.js';
+import { pedidoActivo, totalPedido, saldo, lunesDe, resumenCliente, rebanadasPedido, porcionesDe, formatoDe } from './modelo.js';
 import { libroXlsx } from './xlsx.js';
 
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -17,17 +17,17 @@ export function ventas({ pedidos = [], cortes = [] }, desde = null, hasta = null
   const dentro = f => (!desde || f >= desde) && (!hasta || f <= hasta);
   for (const p of pedidos) {
     if (!pedidoActivo(p) || p.prueba || !dentro(p.fechaEntrega)) continue;
-    for (const l of p.lineas) out.push({ fecha: p.fechaEntrega, recetaId: l.recetaId, canal: p.canal, punto: p.canal, rebanadas: l.cantidad * (l.presentacion === 'molde' ? 5 : 1), ingreso: l.cantidad * l.precioUnit, origen: 'pedido', promo: l.promo ? l.cantidad : 0, descuento: l.promo ? l.cantidad * ((l.precioLista || l.precioUnit) - l.precioUnit) : 0 });
+    for (const l of p.lineas) out.push({ fecha: p.fechaEntrega, recetaId: l.recetaId, canal: p.canal, punto: p.canal, rebanadas: l.cantidad * porcionesDe(l.presentacion), piezas: l.cantidad, formato: formatoDe(l.presentacion), ingreso: l.cantidad * l.precioUnit, origen: 'pedido', promo: l.promo ? l.cantidad : 0, descuento: l.promo ? l.cantidad * ((l.precioLista || l.precioUnit) - l.precioUnit) : 0 });
   }
   for (const c of cortes) {
     if (c.deleted || esDeposito(c) || esOtro(c) || !c.vendidas || !dentro(c.fecha)) continue;
-    out.push({ fecha: c.fecha, recetaId: c.recetaId, canal: 'Mostrador', punto: c.puntoVenta || 'Mostrador', rebanadas: c.vendidas, ingreso: c.ingreso, origen: 'corte', promo: c.promoVendidas || 0, descuento: c.promoDescuento || 0 });
+    out.push({ fecha: c.fecha, recetaId: c.recetaId, canal: 'Mostrador', punto: c.puntoVenta || 'Mostrador', rebanadas: c.vendidas, piezas: c.vendidas, formato: 'bowl', ingreso: c.ingreso, origen: 'corte', promo: c.promoVendidas || 0, descuento: c.promoDescuento || 0 });
   }
   return out;
 }
 export function agrupar(filas, llave) {
   const m = new Map();
-  for (const f of filas) { const k = llave(f); const x = m.get(k) || { clave: k, rebanadas: 0, ingreso: 0 }; x.rebanadas += f.rebanadas; x.ingreso += f.ingreso; m.set(k, x); }
+  for (const f of filas) { const k = llave(f); const x = m.get(k) || { clave: k, rebanadas: 0, piezas: 0, ingreso: 0 }; x.rebanadas += f.rebanadas; x.piezas += f.piezas; x.ingreso += f.ingreso; m.set(k, x); }
   return [...m.values()];
 }
 export function tableros(datos, desde, hasta) {
@@ -38,6 +38,7 @@ export function tableros(datos, desde, hasta) {
     promo: { rebanadas: v.reduce((s, f) => s + (f.promo || 0), 0), descuento: v.reduce((s, f) => s + (f.descuento || 0), 0) },
     otros: ventasOtros(datos.cortes || [], desde, hasta),
     porSabor: agrupar(v, f => f.recetaId).sort((a, b) => b.rebanadas - a.rebanadas),
+    porFormato: agrupar(v, f => f.formato).sort((a, b) => b.ingreso - a.ingreso),
     porCanal: agrupar(v, f => f.punto).sort((a, b) => b.ingreso - a.ingreso),
     porDia: dias,
     porSemana: agrupar(v, f => lunesDe(f.fecha)).sort((a, b) => a.clave.localeCompare(b.clave)),
@@ -111,13 +112,14 @@ export function clientesAnalisis(clientes, pedidos, hoy, diasReactivar = 30) {
 export const ESTATUS_EVENTO = ['cotizado', 'confirmado', 'anticipo', 'entregado', 'cerrado', 'cancelado'];
 export const TIPOS_EVENTO = { puesto: 'Puesto propio', organizador: 'Con organizador', pedido: 'Pedido de evento' };
 export const eventoActivo = e => !e.deleted && ['confirmado', 'anticipo'].includes(e.estatus);
-/** Ingreso de un evento = pedidos ligados + ventas de mostrador capturadas con ese punto de venta en sus fechas. */
-export function resultadoEvento(e, { pedidos = [], cortes = [] }, costoRebanada = () => 0) {
+/** Ingreso de un evento = pedidos ligados + ventas de mostrador capturadas con ese punto de venta en sus fechas.
+ * `costoDe(recetaId, presentacion, fecha)` devuelve el costo completo de una pieza. */
+export function resultadoEvento(e, { pedidos = [], cortes = [] }, costoDe = () => 0) {
   const ligados = pedidos.filter(p => p.eventoId === e.id && pedidoActivo(p));
   const suyos = cortes.filter(c => !c.deleted && !esDeposito(c) && c.puntoVenta === e.nombre && c.fecha >= e.fechaInicio && c.fecha <= (e.fechaFin || e.fechaInicio));
   const ingreso = ligados.reduce((s, p) => s + totalPedido(p), 0) + suyos.reduce((s, c) => s + c.ingreso, 0);
   const rebanadas = ligados.reduce((s, p) => s + rebanadasPedido(p), 0) + suyos.filter(c => !esOtro(c)).reduce((s, c) => s + c.vendidas, 0);
-  const costoProducto = ligados.reduce((s, p) => s + p.lineas.reduce((t, l) => t + l.cantidad * (l.presentacion === 'molde' ? 5 : 1) * costoRebanada(l.recetaId), 0), 0) + suyos.reduce((s, c) => s + (esOtro(c) ? (c.costo || 0) : c.vendidas * costoRebanada(c.recetaId)), 0);
+  const costoProducto = ligados.reduce((s, p) => s + p.lineas.reduce((t, l) => t + l.cantidad * costoDe(l.recetaId, l.presentacion, p.fechaEntrega), 0), 0) + suyos.reduce((s, c) => s + (esOtro(c) ? (c.costo || 0) : c.vendidas * costoDe(c.recetaId, 'rebanada', c.fecha)), 0);
   const participacion = Number(e.costoParticipacion) || 0;
   return { pedidos: ligados.length, rebanadas, ingreso, participacion, costoProducto: r2(costoProducto), utilidad: r2(ingreso - participacion - costoProducto) };
 }
@@ -127,11 +129,12 @@ export function embudoEventos(eventos) {
   const ganados = n('confirmado') + n('anticipo') + n('entregado') + n('cerrado');
   return { cotizado: n('cotizado'), confirmado: n('confirmado'), anticipo: n('anticipo'), entregado: n('entregado'), cerrado: n('cerrado'), cancelado: n('cancelado'), total: vivos.length, conversionPct: vivos.length ? Math.round(ganados / vivos.length * 100) : null };
 }
-/** Los eventos confirmados con plan de cantidades entran al motor como un pedido de moldes para su primer día. */
+/** Los eventos confirmados con plan de cantidades entran al motor como un pedido para su primer día.
+ * En un evento se vende por pieza: cada molde del plan son 5 bowls. */
 export function pedidosDeEventos(eventos, hoy) {
   return eventos.filter(e => eventoActivo(e) && e.fechaInicio >= hoy && (e.plan || []).some(l => l.moldes > 0)).map(e => ({
     id: 'evento-' + e.id, folio: e.nombre, estatus: 'pendiente', deleted: false, canal: 'Evento', fechaEntrega: e.fechaInicio, horaEntrega: '',
-    lineas: e.plan.filter(l => l.moldes > 0).map(l => ({ recetaId: l.recetaId, presentacion: 'molde', cantidad: l.moldes, precioUnit: 0 })),
+    lineas: e.plan.filter(l => l.moldes > 0).map(l => ({ recetaId: l.recetaId, presentacion: 'rebanada', cantidad: l.moldes * 5, precioUnit: 0 })),
   }));
 }
 
