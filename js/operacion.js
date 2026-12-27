@@ -2,8 +2,8 @@
 // El plan no se guarda: se recalcula siempre desde el estado real (pedidos, lotes, existencias).
 // Marcar una tarea como hecha crea lotes y descuenta insumos; al recalcular, esa necesidad ya está cubierta.
 import { sumarDias, diasEntre } from './util.js';
-import { existencia } from './modelo.js';
-import { parametros, planificar, vidaVenta, consumoDelPlan } from './motor.js';
+import { existencia, formatoDe, loteSirve } from './modelo.js';
+import { parametros, planificar, vidaVenta, consumoDelPlan, soletasDe, armadoDe } from './motor.js';
 import { ID_BASE_CREMA, ID_BASE_SOLETAS, ID_GRENETINA } from './costeo.js';
 import { pedidosDeEventos } from './analisis.js';
 
@@ -26,27 +26,34 @@ const vivos = (base, tipo) => base.lista('lotes').filter(l => l.tipo === tipo &&
 const porAntiguedad = (a, b) => a.fechaProduccion.localeCompare(b.fechaProduccion) || a.createdAt - b.createdAt;
 
 /** Descuenta `n` de los lotes de un tipo, primero el más viejo que siga vigente. Devuelve lo que no se pudo descontar. */
-async function consumirLotes(base, tipo, n, hoy, filtro = () => true) {
+async function consumirLotes(base, tipo, n, hoy, filtro = () => true, multiplo = 1) {
   const cambios = [];
   for (const l of vivos(base, tipo).filter(l => l.caducidad >= hoy && filtro(l)).sort(porAntiguedad)) {
     if (n <= 0) break;
-    const k = Math.min(l.disponible, n);
+    const k = Math.floor(Math.min(l.disponible, n) / multiplo) * multiplo; // multiplo 5: solo piezas enteras (molde o pastel)
+    if (!k) continue;
     cambios.push({ ...l, disponible: l.disponible - k }); n -= k;
   }
   if (cambios.length) await base.guardarVarios('lotes', cambios);
   return n;
 }
 
-/** Rebanadas en vitrina por sabor: vendibles hoy (armadas antes de hoy y dentro de su vida) y las que salen mañana. */
+/** Bowls en vitrina por sabor: vendibles hoy (armados antes de hoy y dentro de su vida) y los que salen mañana. */
 export function stockVitrina(base, hoy) {
   const R = base.porId('recetas'), out = new Map();
   for (const l of vivos(base, 'producto')) {
-    if (l.caducidad < hoy) continue;
+    if (l.caducidad < hoy || !loteSirve(l, 'bowl')) continue;
     const x = out.get(l.recetaId) || { recetaId: l.recetaId, receta: R.get(l.recetaId), hoy: 0, manana: 0, vence: null };
     if (l.fechaProduccion < hoy) { x.hoy += l.disponible; if (!x.vence || l.caducidad < x.vence) x.vence = l.caducidad; } else x.manana += l.disponible;
     out.set(l.recetaId, x);
   }
   return [...out.values()].filter(x => x.receta).sort((a, b) => a.receta.num - b.receta.num);
+}
+/** Moldes completos y pasteles ya armados y vigentes. No cuentan en la vitrina de bowls: salen al entregar su pedido. */
+export function piezasEnteras(base, hoy, porMolde = 5) {
+  const R = base.porId('recetas'), P = base.porId('pedidos');
+  return vivos(base, 'producto').filter(l => l.caducidad >= hoy && !loteSirve(l, 'bowl') && R.get(l.recetaId)).sort(porAntiguedad)
+    .map(l => ({ lote: l, receta: R.get(l.recetaId), formato: l.formato, piezas: Math.floor(l.disponible / porMolde), folio: (P.get(l.pedidoId) || {}).folio || null }));
 }
 export function caducados(base, hoy) { return base.lista('lotes').filter(l => l.disponible > 0 && l.caducidad < hoy); }
 
@@ -76,18 +83,20 @@ export async function hornear(base, cfg, hoy, tandas, piezas) {
 }
 
 /**
- * Moldes armados: por cada uno entra un lote de 5 rebanadas del sabor y sale 1 bote, 24 soletas y su grenetina.
- * @param moldes [{recetaId, motivo?, pedidoId?}] · devuelve avisos si no había crema o soletas suficientes registradas
+ * Botes armados: por cada uno entra un lote de 5 porciones del sabor (5 bowls, 1 molde o 1 pastel) y sale
+ * 1 bote, sus soletas y su grenetina. Sin `formato` se toma como bowls.
+ * @param moldes [{recetaId, formato?, motivo?, pedidoId?}] · devuelve avisos si no había crema o soletas suficientes registradas
  */
 export async function armar(base, cfg, hoy, moldes) {
   const P = parametros(cfg), R = base.porId('recetas'), avisos = [];
-  let botes = 0, piezas = 0, gren = 0;
+  let botes = 0, piezas = 0, gren = 0, minutos = 0;
   const lotes = [];
   for (const m of moldes) {
-    const r = R.get(m.recetaId); if (!r) continue;
-    lotes.push({ tipo: 'producto', recetaId: r.id, cantidadProducida: P.rebanadas, disponible: P.rebanadas, fechaProduccion: hoy, caducidad: sumarDias(hoy, vidaVenta(r)), motivo: m.motivo || 'mostrador', pedidoId: m.pedidoId || null });
+    const r = R.get(m.recetaId), formato = m.formato || 'bowl'; if (!r) continue;
+    lotes.push({ tipo: 'producto', formato, recetaId: r.id, cantidadProducida: P.rebanadas, disponible: P.rebanadas, fechaProduccion: hoy, caducidad: sumarDias(hoy, vidaVenta(r)), motivo: m.motivo || 'mostrador', pedidoId: m.pedidoId || null });
     if (!r.sinBatch) botes++;
-    if (r.usaSoletas !== false) piezas += P.soletasPorMolde;
+    piezas += soletasDe(r, formato, P);
+    minutos += armadoDe(formato, P);
     gren += r.grenetinaG || 0;
   }
   const guardados = await base.guardarVarios('lotes', lotes);
@@ -96,16 +105,21 @@ export async function armar(base, cfg, hoy, moldes) {
   if (faltaBotes) avisos.push(`Faltaron ${faltaBotes} ${faltaBotes === 1 ? 'bote' : 'botes'} de crema en el registro. Revisa los lotes.`);
   if (faltaSol) avisos.push(`Faltaron ${faltaSol} soletas en el registro. Revisa los lotes.`);
   if (gren) await base.guardar('movimientos', { insumoId: ID_GRENETINA, tipo: 'consumo', cantidad: gren, fecha: hoy, referencia: `Armado · ${moldes.length} ${moldes.length === 1 ? 'molde' : 'moldes'}` });
-  await base.guardar('tareas', { tipo: 'armado', fecha: hoy, duracionMin: moldes.length * P.armadoMin + P.lavadoArmadoMin, recursoId: 'recurso-persona', moldes: moldes.map(m => ({ recetaId: m.recetaId, motivo: m.motivo || 'mostrador', pedidoId: m.pedidoId || null })), loteIds: guardados.map(l => l.id), estatus: 'hecha' });
+  await base.guardar('tareas', { tipo: 'armado', fecha: hoy, duracionMin: minutos + P.lavadoArmadoMin, recursoId: 'recurso-persona', moldes: moldes.map(m => ({ recetaId: m.recetaId, formato: m.formato || 'bowl', motivo: m.motivo || 'mostrador', pedidoId: m.pedidoId || null })), loteIds: guardados.map(l => l.id), estatus: 'hecha' });
   return avisos;
 }
 
 // ---------- vitrina y ventas de mostrador ----------
-/** Saca rebanadas de la vitrina: primero las que vencen antes. Prefiere las vendibles hoy. */
+/** Saca bowls de la vitrina: primero los que vencen antes. Prefiere los vendibles hoy. */
 export async function sacarDeVitrina(base, recetaId, n, hoy) {
-  let falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && l.fechaProduccion < hoy);
-  if (falta) falta = await consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId);
+  let falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl') && l.fechaProduccion < hoy);
+  if (falta) falta = await consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl'));
   return falta;
+}
+/** Saca moldes o pasteles enteros (n en porciones). Un molde también puede salir de un lote de antes de la 4.5, sin formato. */
+async function sacarEnteros(base, recetaId, formato, n, hoy, porMolde) {
+  const falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && l.formato === formato, porMolde);
+  return falta && formato === 'molde' ? consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && !l.formato, porMolde) : falta;
 }
 
 /** Venta de mostrador: descuenta vitrina y la suma al corte del día (un corte por fecha, sabor y equipo). */
@@ -122,7 +136,7 @@ export async function venderMostrador(base, recetaId, n, precio, hoy, punto = 'M
 
 /**
  * Venta de otra línea (pastelito, café). Un corte por fecha, producto y equipo, aparte de los de tiramisú.
- * El combo lleva una rebanada: sale de la vitrina y se anota en el corte de su sabor a su precio de lista;
+ * El combo lleva un bowl: sale de la vitrina y se anota en el corte de su sabor a su precio de lista;
  * al combo le queda el resto, para que la venta por sabor y el sell-through sigan cuadrando.
  */
 export async function venderOtro(base, producto, n, precio, hoy, punto = 'Mostrador', { recetaId = null, precioRebanada = 0 } = {}) {
@@ -151,24 +165,28 @@ export async function conteoCierre(base, conteo, precioDe, hoy, punto = 'Mostrad
   return r;
 }
 
-/** Corrección manual: deja la vitrina de un sabor en `total` rebanadas (sin registrar venta). */
+/** Corrección manual: deja la vitrina de un sabor en `total` bowls (sin registrar venta). */
 export async function corregirVitrina(base, recetaId, total, hoy) {
   const x = stockVitrina(base, hoy).find(s => s.recetaId === recetaId);
   const hay = x ? x.hoy + x.manana : 0;
   if (total < hay) return sacarDeVitrina(base, recetaId, hay - total, hoy);
   if (total > hay) {
     const r = base.get('recetas', recetaId), ayer = sumarDias(hoy, -1);
-    await base.guardar('lotes', { tipo: 'producto', recetaId, cantidadProducida: total - hay, disponible: total - hay, fechaProduccion: ayer, caducidad: sumarDias(ayer, vidaVenta(r)), motivo: 'corrección' });
+    await base.guardar('lotes', { tipo: 'producto', formato: 'bowl', recetaId, cantidadProducida: total - hay, disponible: total - hay, fechaProduccion: ayer, caducidad: sumarDias(ayer, vidaVenta(r)), motivo: 'corrección' });
   }
   return 0;
 }
 
-/** Al entregar un pedido sus rebanadas salen de la vitrina (una sola vez). */
+/** Al entregar un pedido, sus bowls salen de la vitrina y sus moldes o pasteles, de los armados (una sola vez). */
 export async function entregarPedido(base, pedido, hoy, porMolde = 5) {
   if (pedido.stockDescontado) return pedido;
   const porSabor = new Map();
-  for (const l of pedido.lineas) porSabor.set(l.recetaId, (porSabor.get(l.recetaId) || 0) + l.cantidad * (l.presentacion === 'molde' ? porMolde : 1));
-  for (const [recetaId, n] of porSabor) await sacarDeVitrina(base, recetaId, n, hoy);
+  for (const l of pedido.lineas) { const k = l.recetaId + '|' + formatoDe(l.presentacion); porSabor.set(k, (porSabor.get(k) || 0) + l.cantidad); }
+  for (const [clave, n] of porSabor) {
+    const [recetaId, formato] = clave.split('|');
+    if (formato === 'bowl') await sacarDeVitrina(base, recetaId, n, hoy);
+    else await sacarEnteros(base, recetaId, formato, n * porMolde, hoy, porMolde);
+  }
   return base.guardar('pedidos', { ...base.get('pedidos', pedido.id), estatus: 'entregado', stockDescontado: true });
 }
 

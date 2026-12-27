@@ -1,6 +1,6 @@
 // KUMAI OS · carga inicial guiada (especificación v1.2, sección 7): lista para operar en menos de 15 min
 import { esc, dinero, sumarDias } from '../util.js';
-import { costoReceta, margen } from '../costeo.js';
+import { costoReceta, costoFormatos, margen } from '../costeo.js';
 import { existencia } from '../modelo.js';
 
 const PASOS = 4;
@@ -26,8 +26,8 @@ export function render(app) {
     const ctx = app.ctx(), sab = app.sabores(), oper = sab.filter(r => r.menu === 'operativo');
     h += barra(1) + `<h2>1 · Recetario</h2>
       <p>Cargué <b>${sab.length} sabores</b> del Recetario v${esc(app.cfg().recetarioVersion || '—')}: ${oper.length} en el menú operativo y ${sab.length - oper.length} de reserva. ${app.cfg().soletasPorMolde} soletas por molde.</p>
-      <table class="tabla"><tr><th>Operativo</th><th class="r">Molde</th><th class="r">Margen</th></tr>
-      ${oper.map(r => { const c = costoReceta(r, ctx); const p = (app.producto(r.id, 'rebanada') || { precios: {} }).precios.WhatsApp || 0; return `<tr><td>#${r.num} ${esc(r.nombre)}</td><td class="r">${dinero(c.molde)}</td><td class="r">${margen(p, c.rebanada).pct}%</td></tr>`; }).join('')}</table>
+      <table class="tabla"><tr><th>Operativo</th><th class="r">Molde</th><th class="r">Margen del bowl</th></tr>
+      ${oper.map(r => { const c = costoReceta(r, ctx); const p = (app.producto(r.id, 'rebanada') || { precios: {} }).precios.WhatsApp || 0; return `<tr><td>#${r.num} ${esc(r.nombre)}</td><td class="r">${dinero(c.molde)}</td><td class="r">${margen(p, costoFormatos(r, ctx).bowl).pct}%</td></tr>`; }).join('')}</table>
       ${u.avisos.length ? `<div class="alert soft"><div><b>Para que lo sepas</b><ul style="margin:6px 0 0;padding-left:18px">${u.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
       <p class="mini">Si el .md cambia después, lo importas desde Recetario y la app te enseña las diferencias antes de aplicar.</p>
       <div class="acciones"><button class="primary" data-accion="carga.sig">Continuar</button></div>`;

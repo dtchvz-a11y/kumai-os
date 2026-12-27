@@ -23,7 +23,8 @@ export function conPalancas(P, x) {
     const v = horario[k]; if (v && v.length) v[v.length - 1][1] = aHora(Math.min(24 * 60 - 1, aMin(v[v.length - 1][1]) + Math.round(x.extraH * 60)));
   }
   return {
-    ...P, horario, batidoras: x.batidoras, hornos: x.hornos, moldesFisicos: x.moldes, sesionMoldes: x.sesion, armadoMin: x.armadoMin, soletasCompradas: !!x.soletasCompradas,
+    ...P, horario, batidoras: x.batidoras, hornos: x.hornos, moldesFisicos: x.moldes, sesionMoldes: x.sesion, armadoMin: x.armadoMin, armadoBowlMin: P.armadoBowlMin * (P.armadoMin ? x.armadoMin / P.armadoMin : 1), // el bowl se acelera en la misma proporción
+    soletasCompradas: !!x.soletasCompradas,
     ayudante: x.ayudanteH > 0 ? { minDia: Math.round(x.ayudanteH * 60), dias: SEMANA } : null,
   };
 }

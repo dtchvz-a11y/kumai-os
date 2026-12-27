@@ -4,11 +4,12 @@
 //  1. Demanda por día = pedidos + lo que falte para el mínimo de mostrador (cuenta el sobrante vigente).
 //  2. Programa los armados hacia atrás desde la entrega, dentro de las ventanas de horario.
 //  3. Primero los pedidos confirmados; el mostrador se acomoda con lo que quede (decisión 3a).
+//     Cada bote se arma como 5 bowls (vitrina y pedidos), como molde completo o como pastel.
 //  4. Agrupa armados en sesiones para lavar una sola vez; respeta los moldes físicos.
 //  5. Asegura crema (7 días) y soletas (30 días): usa primero lo más viejo y programa batch u horneadas si faltan.
 //  6. Lo que no cabe se avisa; nunca se programa fuera de una ventana.
 import { sumarDias, deYmd, diasEntre } from './util.js';
-import { lunesDe, pedidoAbierto } from './modelo.js';
+import { lunesDe, pedidoAbierto, formatoDe, loteSirve, FORMATOS_INICIAL } from './modelo.js';
 
 const CLAVES = ['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
 export const claveDia = f => CLAVES[deYmd(f).getDay()];
@@ -23,10 +24,12 @@ export const MOSTRADOR_INICIAL = {
 };
 
 export function parametros(cfg, cambios = {}) {
-  const m = cfg.motor || {};
+  const m = cfg.motor || {}, F = { ...FORMATOS_INICIAL, ...(cfg.formatos || {}) }, horneada = m.horneadaSoletas || 42, reb = cfg.rebanadasPorMolde || 5;
   return {
     soletasPorMolde: cfg.soletasPorMolde || 24, rebanadas: cfg.rebanadasPorMolde || 5,
-    horneadaSoletas: m.horneadaSoletas || 42, horneadaMin: m.horneadaMin || 60, lavadoHorneadoMin: m.lavadoHorneadoMin ?? 60, tandasPorSesion: m.tandasPorSesion || 7,
+    // Bowl: 3 discos de 7 cm por pieza. Se cuentan como soletas de la misma tanda (30 discos = 42 soletas).
+    soletasBowl: Math.ceil(F.bowl.discos * reb * horneada / F.bowl.discosPorTanda - 1e-9), soletasBorde: F.pastel.soletasBorde, armadoBowlMin: F.bowl.armadoMin * reb,
+    formatos: F, horneadaSoletas: horneada, horneadaMin: m.horneadaMin || 60, lavadoHorneadoMin: m.lavadoHorneadoMin ?? 60, tandasPorSesion: m.tandasPorSesion || 7,
     cremaBatchMin: m.cremaBatchMin || 60, cremaRinde: m.cremaRinde || 10, cremaVidaDias: m.cremaVidaDias || 7, lavadoCremaMin: m.lavadoCremaMin ?? 60,
     armadoMin: m.armadoMinPorMolde || 20, sesionMoldes: m.sesionArmadoMoldes || 5, lavadoArmadoMin: m.lavadoArmadoMin ?? 60,
     soletasVidaDias: m.soletasVidaDias || 30, moldesFisicos: m.moldesFisicos || 5, adelantoArmadoDias: m.adelantoArmadoDias || 2,
@@ -38,11 +41,20 @@ export function parametros(cfg, cambios = {}) {
   };
 }
 
-/** Días que una rebanada ya armada puede venderse: 3 con fruta, cítrico u Oreo; 5 los demás. Editable por sabor. */
+/** Soletas (en equivalentes de la tanda) que se lleva un bote armado como 5 bowls, como molde o como pastel. */
+export function soletasDe(receta, formato, P) {
+  const usa = !receta || receta.usaSoletas !== false;
+  if (formato === 'bowl') return usa ? P.soletasBowl : 0;
+  return (usa ? P.soletasPorMolde : 0) + (formato === 'pastel' ? P.soletasBorde : 0);
+}
+/** Minutos de armado de un bote: 5 bowls a 2 min cada uno, o un molde (el pastel cuenta igual que el molde). */
+export const armadoDe = (formato, P) => (formato === 'bowl' ? P.armadoBowlMin : P.armadoMin);
+
+/** Días que un producto ya armado puede venderse: 3 con fruta, 5 los demás, Oreo incluido (Griz, 27-dic-2026). Editable por sabor. */
 export function vidaVenta(r) {
   if (!r) return 3;
   if (r.vidaVentaDias) return r.vidaVentaDias;
-  return (r.grenetinaG >= 15 || r.sinBatch || /oreo/i.test(r.nombre || '')) ? 3 : 5;
+  return (r.grenetinaG >= 15 || r.sinBatch || /fruta|cítrico/i.test(r.categoria || '')) ? 3 : 5;
 }
 
 /** Sabores de mostrador de la semana que empieza en `lunes`. Si no se eligieron, se repiten los de la semana anterior. */
@@ -128,34 +140,43 @@ export function planificar(e) {
 
   // ===== A. Demanda: qué moldes hacen falta y para qué día =====
   const inv = lotes.filter(l => !l.deleted && l.tipo === 'producto' && l.disponible > 0)
-    .map(l => ({ recetaId: l.recetaId, disp: l.disponible, dia: diasEntre(hoy, l.fechaProduccion), vida: vidaVenta(R.get(l.recetaId)) }));
+    .map(l => ({ recetaId: l.recetaId, formato: l.formato, disp: l.disponible, dia: diasEntre(hoy, l.fechaProduccion), vida: vidaVenta(R.get(l.recetaId)) }));
   const vendible = (l, i) => l.disp > 0 && l.dia < i && i - l.dia <= l.vida;
+  const enVitrina = l => loteSirve(l, 'bowl');
   const tomar = (i, n, recetaId = null) => {
-    for (const l of inv.filter(l => vendible(l, i) && (!recetaId || l.recetaId === recetaId)).sort((a, b) => (a.dia + a.vida) - (b.dia + b.vida))) {
+    for (const l of inv.filter(l => vendible(l, i) && enVitrina(l) && (!recetaId || l.recetaId === recetaId)).sort((a, b) => (a.dia + a.vida) - (b.dia + b.vida))) {
       const k = Math.min(l.disp, n); l.disp -= k; n -= k; if (!n) break;
     }
     return n; // lo que faltó
   };
+  /** Moldes o pasteles enteros ya armados. Devuelve cuántas piezas faltan. */
+  const tomarEnteros = (i, piezas, recetaId, formato) => {
+    const lots = inv.filter(l => vendible(l, i) && l.recetaId === recetaId && loteSirve(l, formato)).sort((a, b) => (a.formato ? 0 : 1) - (b.formato ? 0 : 1) || (a.dia + a.vida) - (b.dia + b.vida));
+    for (const l of lots) while (piezas && l.disp >= P.rebanadas) { l.disp -= P.rebanadas; piezas--; }
+    return piezas;
+  };
   const necesidades = [];
   const demanda = [];
   const abiertos = pedidos.filter(pedidoAbierto);
-  const stockVigente = i => inv.filter(l => vendible(l, i)).reduce((s, l) => s + l.disp, 0);
-  // A1. Pedidos: salen del stock si alcanza; lo que falte se produce y el sobrante del molde pasa a vitrina.
-  //     Se resuelven antes que el mostrador: las rebanadas que un pedido necesita quedan apartadas.
+  const stockVigente = i => inv.filter(l => vendible(l, i) && enVitrina(l)).reduce((s, l) => s + l.disp, 0);
+  // A1. Pedidos: salen del stock si alcanza; lo que falte se produce y los bowls que sobren del bote pasan a vitrina.
+  //     Se resuelven antes que el mostrador: los bowls que un pedido necesita quedan apartados.
+  //     Un molde o un pastel se arma entero: no se junta con bowls sueltos.
   for (let i = 0; i < H; i++) {
     const f = fechas[i];
     const info = { fecha: f, pedidos: [], rebanadasPedidos: 0, objetivo: 0, stockApertura: stockVigente(i), faltaMostrador: 0, sabores: [] };
     for (const p of abiertos.filter(p => p.fechaEntrega === f).sort((a, b) => (a.horaEntrega || '').localeCompare(b.horaEntrega || ''))) {
       info.pedidos.push(p.id);
       const porSabor = new Map();
-      for (const l of p.lineas) porSabor.set(l.recetaId, (porSabor.get(l.recetaId) || 0) + l.cantidad * (l.presentacion === 'molde' ? P.rebanadas : 1));
-      for (const [recetaId, n] of porSabor) {
-        info.rebanadasPedidos += n;
-        const falta = tomar(i, n, recetaId);
+      for (const l of p.lineas) { const k = l.recetaId + '|' + formatoDe(l.presentacion); porSabor.set(k, (porSabor.get(k) || 0) + l.cantidad); }
+      for (const [clave, n] of porSabor) {
+        const [recetaId, formato] = clave.split('|');
+        info.rebanadasPedidos += n * (formato === 'bowl' ? 1 : P.rebanadas);
+        const falta = formato === 'bowl' ? tomar(i, n, recetaId) : tomarEnteros(i, n, recetaId, formato);
         if (!falta) continue;
-        const k = Math.ceil(falta / P.rebanadas);
-        for (let j = 0; j < k; j++) necesidades.push({ recetaId, due: i, motivo: 'pedido', pedidoId: p.id, folio: p.folio });
-        if (k * P.rebanadas > falta) inv.push({ recetaId, disp: k * P.rebanadas - falta, dia: i - 1, vida: vidaVenta(R.get(recetaId)) });
+        const k = formato === 'bowl' ? Math.ceil(falta / P.rebanadas) : falta;
+        for (let j = 0; j < k; j++) necesidades.push({ recetaId, formato, due: i, motivo: 'pedido', pedidoId: p.id, folio: p.folio });
+        if (formato === 'bowl' && k * P.rebanadas > falta) inv.push({ recetaId, formato, disp: k * P.rebanadas - falta, dia: i - 1, vida: vidaVenta(R.get(recetaId)) });
       }
     }
     demanda.push(info);
@@ -170,18 +191,18 @@ export function planificar(e) {
     const sem = saboresDeSemana(P.semanas, lunesDe(f), operativos);
     info.sabores = sem.ids;
     info.stockApertura = stockVigente(i);
-    const delSabor = id => inv.filter(l => vendible(l, i) && l.recetaId === id).reduce((s, l) => s + l.disp, 0);
+    const delSabor = id => inv.filter(l => vendible(l, i) && enVitrina(l) && l.recetaId === id).reduce((s, l) => s + l.disp, 0);
     const finDeSemana = ['vie', 'sab', 'dom'].includes(claveDia(f));
     let guardia = 0;
     while (sem.ids.length && stockVigente(i) < info.objetivo && guardia++ < 20) {
-      // el sabor con menos rebanadas en vitrina; fruta y Oreo (3 días) de preferencia hacia el fin de semana
+      // el sabor con menos bowls en vitrina; la fruta (3 días) de preferencia hacia el fin de semana
       const id = [...sem.ids].sort((a, b) => delSabor(a) - delSabor(b)
         || (veces.get(a) || 0) - (veces.get(b) || 0) // rota: primero el que menos se ha hecho
         || ((vidaVenta(R.get(a)) <= 3) === finDeSemana ? 0 : 1) - ((vidaVenta(R.get(b)) <= 3) === finDeSemana ? 0 : 1)
         || (R.get(a).num - R.get(b).num))[0];
       veces.set(id, (veces.get(id) || 0) + 1);
-      necesidades.push({ recetaId: id, due: i, motivo: 'mostrador' });
-      inv.push({ recetaId: id, disp: P.rebanadas, dia: i - 1, vida: vidaVenta(R.get(id)) });
+      necesidades.push({ recetaId: id, formato: 'bowl', due: i, motivo: 'mostrador' });
+      inv.push({ recetaId: id, formato: 'bowl', disp: P.rebanadas, dia: i - 1, vida: vidaVenta(R.get(id)) });
       info.faltaMostrador += P.rebanadas;
     }
     tomar(i, Math.round(info.objetivo * (P.mostrador.ventaEsperadaPct ?? 100) / 100)); // venta esperada del día
@@ -192,7 +213,7 @@ export function planificar(e) {
   const soletaLotes = lotes.filter(l => !l.deleted && l.tipo === 'soletas' && l.disponible > 0).map(l => ({ dia: diasEntre(hoy, l.fechaProduccion), v: -1, cant: l.disponible }));
 
   // Horneadas que harán falta en todo el horizonte: sirve para hornear varias tandas por sesión.
-  const soletasPedidas = P.soletasCompradas ? 0 : necesidades.filter(n => (R.get(n.recetaId) || {}).usaSoletas !== false).length * P.soletasPorMolde;
+  const soletasPedidas = P.soletasCompradas ? 0 : necesidades.reduce((t, n) => t + soletasDe(R.get(n.recetaId), n.formato, P), 0);
   const tandasObjetivo = Math.ceil(Math.max(0, soletasPedidas - soletaLotes.filter(l => -l.dia <= P.soletasVidaDias).reduce((t, l) => t + l.cant, 0)) / P.horneadaSoletas);
 
   /** Simula el consumo en orden de tiempo. Devuelve el primer faltante o null. */
@@ -210,7 +231,7 @@ export function planificar(e) {
     };
     for (let i = 0; i < d.length; i++) for (let j = 0; j < d[i].ventanas.length; j++) for (const s of d[i].ventanas[j].sesiones) {
       const botes = s.moldes.filter(m => !(R.get(m.recetaId) || {}).sinBatch).length;
-      const piezas = P.soletasCompradas ? 0 : s.moldes.filter(m => (R.get(m.recetaId) || {}).usaSoletas !== false).length * P.soletasPorMolde;
+      const piezas = P.soletasCompradas ? 0 : s.moldes.reduce((t, m) => t + soletasDe(R.get(m.recetaId), m.formato, P), 0);
       if (usar(crema, i, j, botes, P.cremaVidaDias - 1)) return { tipo: 'crema', i, j };
       if (usar(sol, i, j, piezas, P.soletasVidaDias)) return { tipo: 'soletas', i, j };
     }
@@ -267,27 +288,28 @@ export function planificar(e) {
     return false;
   };
   /** Opciones para armar un molde el día a: unirse a una sesión (solo +armado) o abrir una (armado + lavado). */
-  const opciones = (d, a) => {
+  const minSesion = s => s.moldes.reduce((t, m) => t + armadoDe(m.formato, P), 0);
+  const opciones = (d, a, min) => {
     const out = [];
     if (d[a].moldes >= P.moldesFisicos) return out;
     d[a].ventanas.forEach((w, j) => {
       w.sesiones.forEach((s, k) => {
-        if (s.moldes.length < P.sesionMoldes && w.libre >= P.armadoMin && (s.moldes.length + 1) * P.armadoMin + P.lavadoArmadoMin <= w.largo) out.push({ j, k, costo: P.armadoMin });
+        if (s.moldes.length < P.sesionMoldes && w.libre >= min && minSesion(s) + min + P.lavadoArmadoMin <= w.largo) out.push({ j, k, costo: min });
       });
-      const dur = P.armadoMin + P.lavadoArmadoMin;
+      const dur = min + P.lavadoArmadoMin;
       if (w.libre >= dur && w.largo >= dur) out.push({ j, k: -1, costo: dur });
     });
     return out.sort((x, y) => x.costo - y.costo || y.j - x.j);
   };
   const colocar = n => {
-    const vida = vidaVenta(R.get(n.recetaId));
+    const vida = vidaVenta(R.get(n.recetaId)), min = armadoDe(n.formato, P);
     const desde = Math.max(0, n.due - vida);
     const cerca = [], lejos = [];
     for (let a = n.due - 1; a >= desde; a--) (n.due - a <= P.adelantoArmadoDias ? cerca : lejos).push(a);
     const candidatos = [];
-    for (const a of cerca) for (const o of opciones(D, a)) candidatos.push({ a, ...o });
+    for (const a of cerca) for (const o of opciones(D, a, min)) candidatos.push({ a, ...o });
     candidatos.sort((x, y) => x.costo - y.costo || y.a - x.a); // lo que menos horas suma; en empate, lo más fresco
-    for (const a of lejos) for (const o of opciones(D, a)) candidatos.push({ a, ...o });
+    for (const a of lejos) for (const o of opciones(D, a, min)) candidatos.push({ a, ...o });
     for (const c of candidatos) {
       const copia = structuredClone(D);
       const w = copia[c.a].ventanas[c.j];
@@ -309,13 +331,13 @@ export function planificar(e) {
   for (const [pedidoId, ns] of porPedido) {
     const hoyMismo = ns[0].due === 0;
     alertas.push({ tipo: 'no-cabe', pedidoId, folio: ns[0].folio, fecha: fechas[ns[0].due], moldes: ns.length,
-      texto: `${ns[0].folio || 'El pedido'} no cabe el ${fechas[ns[0].due]}: ${hoyMismo ? 'es para hoy y no hay rebanadas suficientes en vitrina' : `falta tiempo para ${ns.length === 1 ? '1 molde' : ns.length + ' moldes'}`}.` });
+      texto: `${ns[0].folio || 'El pedido'} no cabe el ${fechas[ns[0].due]}: ${hoyMismo ? 'es para hoy y no hay suficiente ya armado' : `falta tiempo para ${ns.length === 1 ? '1 molde' : ns.length + ' moldes'}`}.` });
   }
   const cortos = new Map();
   for (const n of noCaben.filter(n => n.motivo === 'mostrador')) cortos.set(n.due, (cortos.get(n.due) || 0) + 1);
   for (const [due, k] of cortos) {
     alertas.push({ tipo: 'mostrador-corto', fecha: fechas[due], moldes: k,
-      texto: due === 0 ? `Hoy la vitrina abre con ${demanda[0].stockApertura} rebanadas; el mínimo son ${demanda[0].objetivo}.` : `Mostrador corto el ${fechas[due]}: ${k === 1 ? 'no cabe 1 molde' : 'no caben ' + k + ' moldes'} del mínimo.` });
+      texto: due === 0 ? `Hoy la vitrina abre con ${demanda[0].stockApertura} bowls; el mínimo son ${demanda[0].objetivo}.` : `Mostrador corto el ${fechas[due]}: ${k === 1 ? 'no cabe 1 molde' : 'no caben ' + k + ' moldes'} del mínimo.` });
   }
 
   // ===== C. Tareas con hora =====
@@ -326,9 +348,9 @@ export function planificar(e) {
     if (w.batches) for (let b = 0; b < w.batches; b++) push('crema', P.cremaBatchMin + P.lavadoCremaMin, { trabajoMin: P.cremaBatchMin, lavadoMin: P.lavadoCremaMin, cantidad: P.cremaRinde });
     if (w.tandas) push('horneado', w.tandas * P.horneadaMin, { trabajoMin: w.tandas * P.horneadaMin, lavadoMin: 0, tandas: w.tandas, cantidad: w.tandas * P.horneadaSoletas });
     if (w.lavadoHorno) push('lavado', w.lavadoHorno, { trabajoMin: 0, lavadoMin: w.lavadoHorno });
-    for (const s of w.sesiones) push('armado', s.moldes.length * P.armadoMin + P.lavadoArmadoMin, {
-      trabajoMin: s.moldes.length * P.armadoMin, lavadoMin: P.lavadoArmadoMin,
-      moldes: s.moldes.map(m => ({ recetaId: m.recetaId, motivo: m.motivo, pedidoId: m.pedidoId || null, folio: m.folio || null, para: fechas[m.due] })),
+    for (const s of w.sesiones) push('armado', minSesion(s) + P.lavadoArmadoMin, {
+      trabajoMin: minSesion(s), lavadoMin: P.lavadoArmadoMin,
+      moldes: s.moldes.map(m => ({ recetaId: m.recetaId, formato: m.formato, motivo: m.motivo, pedidoId: m.pedidoId || null, folio: m.folio || null, para: fechas[m.due] })),
     });
   }));
 

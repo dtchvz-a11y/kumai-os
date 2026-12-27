@@ -42,7 +42,7 @@ export function render(app) {
   </div>
 
   <div class="taskday"><h3>Mostrador</h3>
-    <label>Moldes listos al abrir, por día</label>
+    <label>Moldes listos al abrir, por día (1 = 5 bowls)</label>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:5px">${[['lun', 'L'], ['mar', 'M'], ['mie', 'X'], ['jue', 'J'], ['vie', 'V'], ['sab', 'S'], ['dom', 'D']].map(([k, t]) => `<div><div class="mini" style="text-align:center;font-weight:700">${t}</div><input type="number" inputmode="numeric" min="0" style="padding:11px 2px;text-align:center" data-min="${k}" value="${((cfg.mostrador || {}).minimoMoldes || {})[k] ?? 0}" aria-label="Mínimo ${k}"></div>`).join('')}</div>
     <label for="aVenta">Venta esperada por día, % del mínimo</label><input id="aVenta" type="number" inputmode="numeric" min="0" max="100" value="${(cfg.mostrador || {}).ventaEsperadaPct ?? 100}">
     <div class="smallnote">El mínimo cuenta el sobrante vigente. La venta esperada es el supuesto del plan: 100 significa que la vitrina se vacía a diario (lo más pesado en horas). Bájalo cuando tengas datos de tus ventas.</div>
@@ -50,14 +50,17 @@ export function render(app) {
   </div>
 
   <div class="taskday"><h3>Precios de lista</h3>
-    <div class="tres"><div><label for="pReb">Rebanada $</label><input id="pReb" type="number" inputmode="decimal" value="${cfg.precios.rebanada}"></div>
+    <div class="tres"><div><label for="pReb">Bowl $</label><input id="pReb" type="number" inputmode="decimal" value="${cfg.precios.rebanada}"></div>
       <div><label for="pMol">Molde $</label><input id="pMol" type="number" inputmode="decimal" value="${cfg.precios.molde}"></div>
       <div><label for="pRap">Rappi $</label><input id="pRap" type="number" inputmode="decimal" value="${cfg.precios.rappi ?? cfg.precios.rebanada}"></div></div>
     <div class="tres"><div><label for="pRebP">Premium $</label><input id="pRebP" type="number" inputmode="decimal" value="${cfg.precios.premium}"></div>
       <div><label for="pMolP">Molde prem. $</label><input id="pMolP" type="number" inputmode="decimal" value="${cfg.precios.moldePremium}"></div>
       <div><label for="pRapP">Rappi prem. $</label><input id="pRapP" type="number" inputmode="decimal" value="${cfg.precios.rappiPremium ?? cfg.precios.premium}"></div></div>
-    <div class="tres"><div><label for="pPromo">Promo $</label><input id="pPromo" type="number" inputmode="decimal" value="${cfg.precios.promo ?? ''}" placeholder="sin promo"></div><div></div><div></div></div>
-    <div class="smallnote">Promo: precio de la rebanada sencilla para vecinos del Andador y amigos. Se elige al vender o al capturar el pedido. Vacío = sin promo.</div>
+    <div class="tres"><div><label for="pPromo">Promo $</label><input id="pPromo" type="number" inputmode="decimal" value="${cfg.precios.promo ?? ''}" placeholder="sin promo"></div>
+      <div><label for="pPas">Pastel $</label><input id="pPas" type="number" inputmode="decimal" value="${cfg.precios.pastel ?? 490}"></div>
+      <div><label for="pPasE">Pastel pers. $</label><input id="pPasE" type="number" inputmode="decimal" value="${cfg.precios.pastelEspecial ?? 550}"></div></div>
+    <div class="smallnote">Promo: precio del bowl sencillo para vecinos del Andador y amigos. Se elige al vender o al capturar el pedido. Vacío = sin promo.</div>
+    <div class="smallnote">Pastel: cambia en los sabores que están a precio de lista. Los que cuestan más (Frutos Rojos, por ejemplo) se quedan como están.</div>
     <div class="smallnote">Cambia el precio de todos los sabores de un jalón. Para un solo sabor: Recetario → el sabor → Editar. Los pedidos ya capturados conservan su precio.</div>
     <div class="acciones"><button class="secondary" data-accion="ajustes.guardarPrecios">Aplicar a todos los sabores</button></div>
   </div>
@@ -116,14 +119,14 @@ export const acciones = {
   },
   async guardarPrecios(app) {
     const n = id => Number(document.getElementById(id).value);
-    const nuevos = { rebanada: n('pReb'), premium: n('pRebP'), molde: n('pMol'), moldePremium: n('pMolP'), rappi: n('pRap'), rappiPremium: n('pRapP') };
+    const nuevos = { rebanada: n('pReb'), premium: n('pRebP'), molde: n('pMol'), moldePremium: n('pMolP'), rappi: n('pRap'), rappiPremium: n('pRapP'), pastel: n('pPas'), pastelEspecial: n('pPasE') };
     if (Object.values(nuevos).some(v => !(v > 0))) return app.toast('Todos los precios deben ser mayores a cero');
     if (nuevos.premium <= nuevos.rebanada) return app.toast('El precio premium debe ser mayor al sencillo');
     const promo = document.getElementById('pPromo').value === '' ? null : n('pPromo');
-    if (promo !== null && !(promo > 0 && promo < nuevos.rebanada)) return app.toast('El promo debe ser mayor a cero y menor que la rebanada');
+    if (promo !== null && !(promo > 0 && promo < nuevos.rebanada)) return app.toast('El promo debe ser mayor a cero y menor que el bowl');
     const k = await aplicarPreciosDeLista(app.base, nuevos);
     await app.base.guardar('config', { ...app.cfg(), precios: { ...app.cfg().precios, promo } });
-    app.render(); app.toast(`Precios aplicados a ${k / 3} sabores`);
+    app.render(); app.toast(`Precios aplicados a ${k} sabores`);
   },
   exportar(app) {
     const r = app.base.exportar();

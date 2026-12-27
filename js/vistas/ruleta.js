@@ -23,12 +23,12 @@ const dia = (app, fecha) => app.base.get('config', idDia(fecha)) || { id: idDia(
 // =====================================================================
 //  Ajustes (vista dentro de la app)
 // =====================================================================
-const UMBRAL_PCT = 10; // meta: que la promo cueste menos de 10 % de una rebanada por cliente
+const UMBRAL_PCT = 10; // meta: que la promo cueste menos de 10 % de un bowl por cliente
 
 function kpis(app, c) {
   const r = resumen(c.premios), reb = (app.cfg().precios || {}).rebanada || 85, pct = r.costoEsperado / reb * 100;
   return `<div class="rl-kpis"><div class="rl-kpi ${pct > UMBRAL_PCT ? 'alto' : ''}"><b>${dinero(Math.round(r.costoEsperado * 10) / 10)}</b><span>costo esperado por cliente que gira</span></div>
-    <div class="rl-kpi ${pct > UMBRAL_PCT ? 'alto' : ''}"><b>${pct.toFixed(1)}%</b><span>de una rebanada de ${dinero(reb)} · meta: menos de ${UMBRAL_PCT}%</span></div></div>`;
+    <div class="rl-kpi ${pct > UMBRAL_PCT ? 'alto' : ''}"><b>${pct.toFixed(1)}%</b><span>de un bowl de ${dinero(reb)} · meta: menos de ${UMBRAL_PCT}%</span></div></div>`;
 }
 
 function filaPremio(p, i, prob) {

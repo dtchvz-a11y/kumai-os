@@ -1,7 +1,7 @@
 // KUMAI OS · modelo de datos (14 entidades de la especificación v1.2, sección 4)
 import { uid, ymd, sumarDias, soloDigitos } from './util.js';
 
-export const VERSION_APP = '4.4.2';
+export const VERSION_APP = '4.5.0';
 
 /** Una hoja de Google por entidad. El orden no importa; los nombres sí (son los de las hojas). */
 export const ENTIDADES = [
@@ -15,10 +15,28 @@ export const ESTATUS_ETIQUETA = {
   pendiente: 'Pendiente', preparando: 'Preparando', refrigerando: 'Refrigerando',
   decorado: 'Decorado', entregado: 'Entregado', cancelado: 'Cancelado',
 };
+/**
+ * El bowl de 12 oz sustituyó a la rebanada (21-dic-2026). La clave sigue siendo `rebanada` para no romper
+ * los pedidos, cortes y precios ya guardados; lo que cambió es el nombre que se muestra.
+ * `rebanadas` = porciones que salen de un bote (molde y pastel = 5) · `formato` = cómo se arma.
+ */
 export const PRESENTACIONES = {
-  rebanada: { etiqueta: 'Rebanada', plural: 'rebanadas', rebanadas: 1 },
-  molde: { etiqueta: 'Molde completo', plural: 'moldes completos', rebanadas: 5 },
-  rappi: { etiqueta: 'Porción Rappi', plural: 'porciones Rappi', rebanadas: 1 },
+  rebanada: { etiqueta: 'Bowl', plural: 'bowls', rebanadas: 1, formato: 'bowl' },
+  molde: { etiqueta: 'Molde completo', plural: 'moldes completos', rebanadas: 5, formato: 'molde' },
+  pastel: { etiqueta: 'Pastel KUMAI', plural: 'pasteles KUMAI', rebanadas: 5, formato: 'pastel' },
+  pastelx: { etiqueta: 'Pastel KUMAI personalizado o exprés', plural: 'pasteles KUMAI personalizados o exprés', rebanadas: 5, formato: 'pastel' },
+  rappi: { etiqueta: 'Bowl Rappi', plural: 'bowls Rappi', rebanadas: 1, formato: 'bowl' },
+};
+/** Porciones de una presentación: 1 si es individual, las de un molde si es entera. */
+export const porcionesDe = (presentacion, porMolde = 5) => ((PRESENTACIONES[presentacion] || PRESENTACIONES.rebanada).rebanadas > 1 ? porMolde : 1);
+export const formatoDe = presentacion => (PRESENTACIONES[presentacion] || PRESENTACIONES.rebanada).formato;
+/** ¿Este lote sirve para este formato? Los lotes de antes de la 4.5 no traen formato: cuentan como vitrina y también cubren un molde. */
+export const loteSirve = (lote, formato) => (formato === 'bowl' ? !lote.formato || lote.formato === 'bowl' : lote.formato === formato || (formato === 'molde' && !lote.formato));
+
+/** Medidas de los formatos (Recetario v4.4, "Formatos de venta"). Se guardan en config.formatos. */
+export const FORMATOS_INICIAL = {
+  bowl: { empaque: 7.79, discos: 3, discosPorTanda: 30, armadoMin: 2, desde: '2026-12-21' },
+  pastel: { soletasBorde: 18, empaque: 17, liston: 12 },
 };
 
 /** Sello de los registros que vienen de la semilla: cualquier edición real es más reciente. */
@@ -63,19 +81,20 @@ export function estadoPago(p) {
   if (totalPedido(p) > 0 && s <= 0) return 'pagado';
   return pg > 0 ? 'parcial' : 'pendiente';
 }
-/** Rebanadas equivalentes de un pedido (molde completo = 5). */
+/** Porciones de un pedido (molde completo o pastel = 5). */
 export function rebanadasPedido(p, porMolde = 5) {
-  return (p.lineas || []).reduce((s, l) => s + l.cantidad * (l.presentacion === 'molde' ? porMolde : 1), 0);
+  return (p.lineas || []).reduce((s, l) => s + l.cantidad * porcionesDe(l.presentacion, porMolde), 0);
 }
 export function moldesPedido(p, porMolde = 5) { return rebanadasPedido(p, porMolde) / porMolde; }
 export function pedidoActivo(p) { return !p.deleted && p.estatus !== 'cancelado'; }
 export function pedidoAbierto(p) { return pedidoActivo(p) && p.estatus !== 'entregado'; }
 
 /**
- * Precio promo (vecinos del Andador y amigos): solo para la rebanada sencilla.
- * Devuelve el precio promo si aplica a una rebanada de `precioLista`, o null (premium, sin promo, o promo no menor).
+ * Precio promo (vecinos del Andador y amigos): solo para el bowl sencillo.
+ * Devuelve el precio promo si aplica a un bowl de `precioLista`, o null (premium, sabor sin promo, o promo no menor).
  */
-export function precioPromo(precios, precioLista) {
+export function precioPromo(precios, precioLista, sinPromo = false) {
+  if (sinPromo) return null;
   const promo = Number(precios && precios.promo) || 0;
   if (!promo || !(precioLista > promo)) return null;
   if (precios.premium && precioLista >= precios.premium) return null;
@@ -85,7 +104,7 @@ export function precioPromo(precios, precioLista) {
 export function textoLinea(l, recetasPorId) {
   const r = recetasPorId.get(l.recetaId);
   const pres = PRESENTACIONES[l.presentacion] || PRESENTACIONES.rebanada;
-  const unidad = l.cantidad === 1 ? pres.etiqueta.toLowerCase() : pres.plural;
+  const unidad = l.cantidad === 1 ? pres.etiqueta.charAt(0).toLowerCase() + pres.etiqueta.slice(1) : pres.plural;
   return `${l.cantidad} ${unidad} de ${r ? r.nombre : 'sabor eliminado'}${l.promo ? ' (promo)' : ''}`;
 }
 
@@ -138,12 +157,12 @@ export function pedidosDePrueba(moldes, lunes, ctx) {
   const agregar = (dia, hora, canal, lineasDef, extra = {}) => {
     const lineas = [];
     for (const [idx, pres, cant] of lineasDef) {
-      const cabe = pres === 'molde' ? Math.floor((meta - reb) / 5) : meta - reb;
+      const cabe = Math.floor((meta - reb) / porcionesDe(pres));
       const n = Math.min(cant, cabe);
       if (n <= 0) continue;
       const r = oper[idx % oper.length];
       lineas.push({ recetaId: r.id, presentacion: pres, cantidad: n, precioUnit: precio(r.id, pres, canal) });
-      reb += n * (pres === 'molde' ? 5 : 1);
+      reb += n * porcionesDe(pres);
     }
     if (!lineas.length) return;
     const c = canal === 'Rappi' ? cliente('Rappi', 'Rappi') : canal === 'Mostrador' ? cliente('Mostrador Andador', 'Mostrador') : cliente(nombres[k++ % nombres.length], canal);

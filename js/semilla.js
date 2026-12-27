@@ -1,11 +1,13 @@
 // KUMAI OS · semilla: convierte lo leído de Recetario_KUMAI.md en registros de la app,
 // y compara una semilla nueva contra lo que ya hay (reporte de diferencias del importador).
-import { SELLO_SEMILLA } from './modelo.js';
+import { SELLO_SEMILLA, FORMATOS_INICIAL, PRESENTACIONES } from './modelo.js';
 import { contexto, costoReceta, ID_BASE_CREMA, ID_BASE_SOLETAS, ID_GRENETINA } from './costeo.js';
 import { canon, dinero } from './util.js';
 
 const slug = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const sello = r => ({ ...r, createdAt: SELLO_SEMILLA, updatedAt: SELLO_SEMILLA, deviceId: 'semilla', deleted: false });
+/** Mismo precio en los canales de venta directa. */
+export const enDirecto = v => ({ WhatsApp: v, Mostrador: v, Evento: v });
 export const idReceta = num => 'receta-' + String(num).padStart(2, '0');
 
 /** Cómo se compra cada insumo (para existencias y lista de compras). Editable en la app. */
@@ -25,7 +27,8 @@ export const CONFIG_INICIAL = {
   id: 'config', negocio: 'KUMAI',
   bufferPct: 18, comisionRappiPct: 34.8, // 30 % + IVA (Manual_Rappi_KUMAI; confirmado por Griz el 12-nov-2026)
   soletasPorMolde: 24, rebanadasPorMolde: 5,
-  precios: { rebanada: 85, premium: 100, molde: 385, moldePremium: 450, rappi: 90, rappiPremium: 100, promo: 80 },
+  precios: { rebanada: 85, premium: 100, molde: 385, moldePremium: 450, rappi: 110, rappiPremium: 125, promo: 80, pastel: 490, pastelEspecial: 550 },
+  formatos: FORMATOS_INICIAL,
   metas: { moldesSemana: 35 },
   // Parámetros del motor (especificación v1.2, sección 6). El motor llega en la F2; aquí ya quedan guardados.
   motor: {
@@ -104,7 +107,18 @@ export function construirSemilla(leido, opciones = {}) {
   if (leido.precios.molde) config.precios = { ...config.precios, molde: leido.precios.molde, moldePremium: leido.precios.moldePremium };
   if (leido.precios.promo) config.precios = { ...config.precios, promo: leido.precios.promo };
 
+  // Bowl y pastel (v4.4): precios de lista y medidas. Un .md anterior no trae la sección: quedan los valores de arranque.
+  const F4 = leido.formatos;
+  if (F4) {
+    const poner = (k, v) => { if (v) config.precios = { ...config.precios, [k]: v }; };
+    poner('rebanada', F4.bowl.precio); poner('premium', F4.bowl.premium); poner('rappi', F4.bowl.rappi); poner('rappiPremium', F4.bowl.rappiPremium);
+    poner('pastel', F4.pastel.precio); poner('pastelEspecial', F4.pastel.especial);
+    const { precio: _a, premium: _b, rappi: _c, rappiPremium: _d, ...bowl } = F4.bowl, { precio: _e, especial: _f, ...pastel } = F4.pastel;
+    config.formatos = { bowl: { ...FORMATOS_INICIAL.bowl, ...bowl }, pastel: { ...FORMATOS_INICIAL.pastel, ...pastel } };
+  }
+
   for (const r of leido.recetas) {
+    const deFormato = (F4 && F4.sabores[r.num]) || {};
     const componentes = r.componentes.map(c => {
       const x = { nombre: c.nombre, detalle: c.detalle, modo: c.modo, costo: c.costo };
       if (c.clave) x.clave = c.clave;
@@ -121,15 +135,17 @@ export function construirSemilla(leido, opciones = {}) {
       menu: r.menu || 'reserva', categoria: r.categoria || '', componentes, grenetinaG: r.grenetinaG,
       pesoRango: r.pesoRango, sinBatch: r.sinBatch, usaSoletas: r.usaSoletas, rebanadas: config.rebanadasPorMolde,
       pasos: r.pasos, notas: r.notas, validacion: r.validacion, alergeno: r.alergeno, archivada: false,
-      ...(r.vidaVentaDias ? { vidaVentaDias: r.vidaVentaDias } : {}), ...(r.edicion ? { edicion: r.edicion } : {}),
+      ...(r.vidaVentaDias || deFormato.pastel ? { vidaVentaDias: r.vidaVentaDias || (deFormato.fruta ? 3 : 5) } : {}), ...(r.edicion ? { edicion: r.edicion } : {}),
     }));
-    const p = r.precio || config.precios.rebanada;
+    const p = (deFormato.bowl && deFormato.bowl.precio) || r.precio || config.precios.rebanada;
     const pm = p >= config.precios.premium ? config.precios.moldePremium : config.precios.molde;
     const activo = r.menu === 'operativo';
     productos.push(
-      sello({ id: `prod-${id}-rebanada`, recetaId: id, presentacion: 'rebanada', precios: { WhatsApp: p, Mostrador: p, Evento: p }, activo }),
+      sello({ id: `prod-${id}-rebanada`, recetaId: id, presentacion: 'rebanada', precios: { WhatsApp: p, Mostrador: p, Evento: p }, activo, ...(deFormato.bowl && deFormato.bowl.sinPromo ? { sinPromo: true } : {}) }),
       sello({ id: `prod-${id}-molde`, recetaId: id, presentacion: 'molde', precios: { WhatsApp: pm, Mostrador: pm, Evento: pm }, activo }),
-      sello({ id: `prod-${id}-rappi`, recetaId: id, presentacion: 'rappi', precios: { Rappi: p >= config.precios.premium ? config.precios.rappiPremium : config.precios.rappi }, activo }),
+      sello({ id: `prod-${id}-rappi`, recetaId: id, presentacion: 'rappi', precios: { Rappi: (deFormato.bowl && deFormato.bowl.rappi) || (p >= config.precios.premium ? config.precios.rappiPremium : config.precios.rappi) }, activo }),
+      sello({ id: `prod-${id}-pastel`, recetaId: id, presentacion: 'pastel', precios: enDirecto((deFormato.pastel && deFormato.pastel.precio) || config.precios.pastel), activo }),
+      sello({ id: `prod-${id}-pastelx`, recetaId: id, presentacion: 'pastelx', precios: enDirecto((deFormato.pastel && deFormato.pastel.especial) || config.precios.pastelEspecial), activo }),
     );
   }
   for (const o of leido.otros || []) {
@@ -194,12 +210,12 @@ const CAMPOS = {
   recetasBase: ['nombre', 'rinde', 'insumos', 'ajuste', 'pasos', 'notas'],
   recetas: ['nombre', 'titulo', 'descripcion', 'menu', 'categoria', 'componentes', 'grenetinaG', 'pesoRango', 'sinBatch', 'usaSoletas', 'pasos', 'notas', 'validacion', 'alergeno', 'vidaVentaDias', 'edicion'],
   productos: ['precios', 'costo', 'nombre', 'presentacion'],
-  config: ['soletasPorMolde', 'precios', 'recetarioVersion'],
+  config: ['soletasPorMolde', 'precios', 'formatos', 'recetarioVersion'],
 };
 const ETIQUETA = {
   costoUnitario: 'costo unitario', costo: 'costo', nombre: 'nombre', presentacion: 'presentación', componentes: 'componentes y costos', grenetinaG: 'grenetina', pesoRango: 'rango de peso',
   pasos: 'procedimiento', notas: 'notas', vidaVentaDias: 'días de venta', edicion: 'edición limitada', rinde: 'rinde', menu: 'menú', categoria: 'categoría', precios: 'precios', insumos: 'insumos',
-  soletasPorMolde: 'soletas por molde', recetarioVersion: 'versión del recetario', validacion: 'en validación',
+  soletasPorMolde: 'soletas por molde', formatos: 'medidas de bowl y pastel', sinPromo: 'sin promo', recetarioVersion: 'versión del recetario', validacion: 'en validación',
 };
 const corto = v => {
   if (v == null) return '—';
@@ -240,7 +256,7 @@ export function compararConActual(semilla, actual) {
   revisar('insumos', semilla.insumos, CAMPOS.insumos, n => n.nombre);
   revisar('recetas', semilla.recetas, n => (n.tipo === 'base' ? CAMPOS.recetasBase : CAMPOS.recetas), n => (n.num ? `#${n.num} ${n.nombre}` : n.nombre));
   const nombreReceta = new Map(semilla.recetas.map(r => [r.id, r.nombre]));
-  revisar('productos', semilla.productos, n => (n.linea ? CAMPOS.productos : ['precios']), n => (n.linea ? `${n.nombre} · en prueba` : `${nombreReceta.get(n.recetaId)} · ${n.presentacion}`));
+  revisar('productos', semilla.productos, n => (n.linea ? CAMPOS.productos : n.presentacion === 'rebanada' ? ['precios', 'sinPromo'] : ['precios']), n => (n.linea ? `${n.nombre} · en prueba` : `${nombreReceta.get(n.recetaId)} · ${PRESENTACIONES[n.presentacion].etiqueta}`));
   revisar('config', [semilla.config], CAMPOS.config, () => 'Ajustes generales');
   const enSemilla = new Set(semilla.recetas.map(r => r.id));
   for (const r of actual.recetas || []) if (!r.deleted && r.tipo === 'sabor' && !enSemilla.has(r.id)) soloEnApp.push(r.nombre);

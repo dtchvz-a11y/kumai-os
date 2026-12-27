@@ -1,9 +1,10 @@
 // KUMAI OS · Ventas y demanda: tableros, clientes y eventos
 import { esc, dinero, sumarDias, fechaCorta, fechaLarga, clonar } from '../util.js';
-import { costoReceta } from '../costeo.js';
+import { costoReceta, costoFormatos } from '../costeo.js';
 import * as an from '../analisis.js';
-import { totalPedido } from '../modelo.js';
+import { totalPedido, formatoDe, FORMATOS_INICIAL } from '../modelo.js';
 
+const FORMATO = { bowl: 'Bowls', molde: 'Moldes completos', pastel: 'Pasteles KUMAI' };
 const estado = app => app.ui.ven || (app.ui.ven = { sub: 'tableros', semanas: 4 });
 const datos = app => ({ pedidos: app.base.lista('pedidos'), cortes: app.base.lista('cortes') });
 const barras = (filas, valor, etiqueta, pie) => {
@@ -24,12 +25,12 @@ function tablerosHtml(app, u) {
   const t = an.tableros(d, desde, hoy), nom = id => (R.get(id) ? R.get(id).nombre : 'Sabor eliminado');
   let h = `<div class="chips">${[[4, '4 semanas'], [12, '12 semanas'], [0, 'Todo']].map(([n, x]) => `<button class="chip ${u.semanas === n ? 'on' : ''}" data-accion="ventas.periodo" data-n="${n}">${x}</button>`).join('')}</div>`;
   if (!t.total.rebanadas && !t.otros.length) return h + `<div class="empty"><div class="big">Sin ventas en este periodo</div>Aquí aparecen los pedidos por fecha de entrega y las ventas de mostrador. Los datos de prueba no cuentan.</div>`;
-  h += `<div class="grid2"><div class="stat"><div class="n">${t.total.rebanadas}</div><div class="l">Rebanadas vendidas</div></div><div class="stat"><div class="n">${dinero(Math.round(t.total.ingreso))}</div><div class="l">Venta de tiramisú${t.total.rebanadas ? ` · ${dinero(Math.round(t.total.ingreso / t.total.rebanadas))} por rebanada` : ''}</div></div></div>`;
-  if (t.promo.rebanadas) h += `<div class="mini" style="margin-top:8px"><b>Precio promo:</b> ${t.promo.rebanadas} ${t.promo.rebanadas === 1 ? 'rebanada' : 'rebanadas'} (${Math.round(t.promo.rebanadas / t.total.rebanadas * 100)}% del total) · dejaste de cobrar ${dinero(Math.round(t.promo.descuento))} contra el precio de lista.</div>`;
+  h += `<div class="grid2"><div class="stat"><div class="n">${t.total.rebanadas}</div><div class="l">Porciones vendidas</div></div><div class="stat"><div class="n">${dinero(Math.round(t.total.ingreso))}</div><div class="l">Venta de tiramisú${t.total.rebanadas ? ` · ${dinero(Math.round(t.total.ingreso / t.total.rebanadas))} por porción` : ''}</div></div></div>`;
+  if (t.promo.rebanadas) h += `<div class="mini" style="margin-top:8px"><b>Precio promo:</b> ${t.promo.rebanadas} ${t.promo.rebanadas === 1 ? 'bowl' : 'bowls'} (${Math.round(t.promo.rebanadas / t.total.rebanadas * 100)}% del total) · dejaste de cobrar ${dinero(Math.round(t.promo.descuento))} contra el precio de lista.</div>`;
   if (t.otros.length) {
     const P = app.base.porId('productos'), nomO = id => (P.get(id) ? P.get(id).nombre : 'Producto eliminado');
     h += `<div class="taskday"><h3>Otras líneas · en prueba</h3>${barras(t.otros, f => f.ingreso, f => nomO(f.productoId), f => `${f.piezas} · ${dinero(Math.round(f.ingreso))} · utilidad ${dinero(Math.round(f.utilidad))}`)}
-      <div class="mini">Utilidad con el costo de ficha (ya trae buffer y empaque). En el combo solo cuenta el café: la rebanada va en su sabor.</div></div>`;
+      <div class="mini">Utilidad con el costo de ficha (ya trae buffer y empaque). En el combo solo cuenta el café: el bowl va en su sabor.</div></div>`;
   }
   // rotación y venta esperada
   const oper = app.sabores().filter(r => r.menu === 'operativo'), rot = an.rotacion(d, oper, hoy);
@@ -38,11 +39,12 @@ function tablerosHtml(app, u) {
   if (sug.pct !== null && sug.pct !== (cfg.mostrador || {}).ventaEsperadaPct) h += `<div class="alert soft"><div><b>Venta esperada de mostrador:</b> en ${sug.dias} días con datos vendiste en promedio el ${sug.pct}% del mínimo. El plan supone ${(cfg.mostrador || {}).ventaEsperadaPct}%.
     <div><button class="chip" style="margin-top:8px;background:var(--sup)" data-accion="ventas.usarVenta" data-pct="${sug.pct}">Usar ${sug.pct}% en el plan</button></div></div></div>`;
   h += `<div class="taskday"><h3>Por sabor</h3>${barras(t.porSabor, f => f.rebanadas, f => nom(f.clave), f => `${f.rebanadas} · ${dinero(Math.round(f.ingreso))}`)}</div>
+    <div class="taskday"><h3>Por formato</h3>${barras(t.porFormato, f => f.ingreso, f => FORMATO[f.clave], f => `${f.piezas} · ${dinero(Math.round(f.ingreso))}`)}<div class="mini">Un molde o un pastel cuenta como 5 porciones. Las rebanadas de antes del 21 de diciembre se suman con los bowls.</div></div>
     <div class="taskday"><h3>Por canal</h3>${barras(t.porCanal, f => f.ingreso, f => f.clave, f => `${dinero(Math.round(f.ingreso))} · ${Math.round(f.ingreso / t.total.ingreso * 100)}%`)}</div>
-    <div class="taskday"><h3>Por día de la semana</h3>${barras(t.porDia, f => f.rebanadas, f => f.nombre, f => `${f.rebanadas} reb`)}</div>
-    <div class="taskday"><h3>Por semana</h3>${barras(t.porSemana, f => f.ingreso, f => 'Semana del ' + fechaCorta(f.clave).slice(4), f => `${f.rebanadas} reb · ${dinero(Math.round(f.ingreso))}`)}</div>`;
+    <div class="taskday"><h3>Por día de la semana</h3>${barras(t.porDia, f => f.rebanadas, f => f.nombre, f => `${f.rebanadas} porc`)}</div>
+    <div class="taskday"><h3>Por semana</h3>${barras(t.porSemana, f => f.ingreso, f => 'Semana del ' + fechaCorta(f.clave).slice(4), f => `${f.rebanadas} porc · ${dinero(Math.round(f.ingreso))}`)}</div>`;
   const st = an.sellThrough(d.cortes, desde, hoy);
-  h += `<div class="taskday"><h3>Sell-through de mostrador</h3>${st.length ? `<table class="tabla"><tr><th>Sabor</th><th class="r">Vendidas</th><th class="r">Sobraron</th><th class="r">%</th></tr>
+  h += `<div class="taskday"><h3>Sell-through de mostrador</h3>${st.length ? `<table class="tabla"><tr><th>Sabor</th><th class="r">Vendidos</th><th class="r">Sobraron</th><th class="r">%</th></tr>
     ${st.map(x => `<tr><td>${esc(nom(x.recetaId))}<small>${x.dias} ${x.dias === 1 ? 'día' : 'días'} con corte</small></td><td class="r">${x.vendidas} de ${x.disponibles}</td><td class="r">${x.sobrantes}</td><td class="r"><b>${x.pct === null ? '—' : x.pct + '%'}</b></td></tr>`).join('')}</table>
     <div class="mini">Vendidas entre disponibles, de los días en que hubo corte. Para que sea confiable, haz el conteo al cierre cada día de venta.</div>` : '<div class="mini" style="padding:12px 0">Todavía no hay cortes de mostrador. Se generan con "Vender 1" o con el conteo al cierre, en Producción.</div>'}</div>`;
   return h;
@@ -58,9 +60,17 @@ function clientesHtml(app) {
     <div class="mini">Para reactivar: más de 30 días desde su última compra, ordenados por lo que han gastado. Rappi y mostrador no cuentan como clientes.</div>`;
 }
 
-function costoRebanadaDe(app) { const ctx = app.ctx(), R = app.recetasPorId(); return id => (R.get(id) ? costoReceta(R.get(id), ctx).rebanadaConBuffer : 0); }
+/** Costo completo de una pieza. Antes del bowl (21-dic-2026) la pieza individual era la rebanada, sin su empaque nuevo. */
+function costoPiezaDe(app) {
+  const ctx = app.ctx(), R = app.recetasPorId(), desde = ((app.cfg().formatos || FORMATOS_INICIAL).bowl || {}).desde || '';
+  return (id, pres, fecha) => {
+    const r = R.get(id), f = formatoDe(pres);
+    if (!r) return 0;
+    return f === 'bowl' && fecha < desde ? costoReceta(r, ctx).rebanadaConBuffer : costoFormatos(r, ctx)[f];
+  };
+}
 function eventosHtml(app) {
-  const evs = app.base.lista('eventos').sort((a, b) => b.fechaInicio.localeCompare(a.fechaInicio)), em = an.embudoEventos(evs), d = datos(app), costo = costoRebanadaDe(app);
+  const evs = app.base.lista('eventos').sort((a, b) => b.fechaInicio.localeCompare(a.fechaInicio)), em = an.embudoEventos(evs), d = datos(app), costo = costoPiezaDe(app);
   let h = `<div class="acciones"><button class="secondary" data-accion="ventas.evento" data-id="">Nuevo evento</button></div>`;
   if (!evs.length) return h + `<div class="empty"><div class="big">Sin eventos</div>Anota aquí FICO13, el Andador y los pedidos de evento: estatus, costo de participación y cuántos moldes llevar.</div>`;
   h += `<div class="grid2"><div class="stat"><div class="n">${em.cotizado}</div><div class="l">Cotizados</div></div><div class="stat"><div class="n">${em.confirmado + em.anticipo}</div><div class="l">Confirmados o con anticipo</div></div>
@@ -81,20 +91,20 @@ function formEvento(app) {
     <div class="dos"><div><label for="eTipo">Tipo</label><select id="eTipo">${Object.entries(an.TIPOS_EVENTO).map(([k, t]) => `<option value="${k}" ${e.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div><label for="eEst">Estatus</label><select id="eEst">${an.ESTATUS_EVENTO.map(s => `<option ${e.estatus === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <label for="eCosto">Costo de participación $</label><input id="eCosto" type="number" inputmode="decimal" min="0" value="${e.costoParticipacion ?? ''}" placeholder="0">
-    <label>Moldes a llevar, por sabor</label>
+    <label>Moldes a llevar, por sabor (cada uno son 5 bowls)</label>
     ${oper.filter(r => r.menu === 'operativo' || plan.has(r.id)).map(r => `<div class="stockfila"><div><b>${esc(r.nombre)}</b><span>${r.menu === 'operativo' ? 'operativo' : 'reserva'}</span></div><input type="number" inputmode="numeric" min="0" placeholder="0" data-plan="${esc(r.id)}" value="${plan.get(r.id) || ''}"></div>`).join('')}
     <div class="smallnote">Con estatus "confirmado" o "anticipo", estos moldes entran al plan de producción para el primer día del evento, con la prioridad de un pedido.</div>
     <label for="eNotas">Notas</label><textarea id="eNotas">${esc(e.notas || '')}</textarea>
     <div class="modal-actions"><button class="secondary" data-accion="app.cerrarModal">Cancelar</button><button class="primary" data-accion="ventas.guardarEvento">Guardar</button></div>`;
 }
 function detalleEvento(app, e) {
-  const r = an.resultadoEvento(e, datos(app), costoRebanadaDe(app)), R = app.recetasPorId();
+  const r = an.resultadoEvento(e, datos(app), costoPiezaDe(app)), R = app.recetasPorId();
   const ligados = app.base.lista('pedidos').filter(p => p.eventoId === e.id);
   const gasto = app.base.lista('gastos').find(g => g.eventoId === e.id);
   return `<h3>${esc(e.nombre)}</h3><div class="mini">${esc(fechaLarga(e.fechaInicio))}${e.fechaFin && e.fechaFin !== e.fechaInicio ? ' a ' + esc(fechaLarga(e.fechaFin)) : ''} · ${esc(an.TIPOS_EVENTO[e.tipo] || '')}${e.sede ? ' · ' + esc(e.sede) : ''}</div>
     <label>Estatus</label><div class="chips">${an.ESTATUS_EVENTO.map(s => `<button class="chip ${e.estatus === s ? 'on' : ''}" data-accion="ventas.estatusEvento" data-id="${esc(e.id)}" data-estatus="${s}">${s}</button>`).join('')}</div>
-    <table class="tabla"><tr><td>Venta<small>${r.pedidos} ${r.pedidos === 1 ? 'pedido ligado' : 'pedidos ligados'} y ventas de mostrador con este punto de venta · ${r.rebanadas} rebanadas</small></td><td class="r">${dinero(Math.round(r.ingreso))}</td></tr>
-      <tr><td>Costo de participación</td><td class="r">${dinero(-r.participacion)}</td></tr><tr><td>Costo del producto<small>ingredientes con buffer</small></td><td class="r">${dinero(-Math.round(r.costoProducto))}</td></tr>
+    <table class="tabla"><tr><td>Venta<small>${r.pedidos} ${r.pedidos === 1 ? 'pedido ligado' : 'pedidos ligados'} y ventas de mostrador con este punto de venta · ${r.rebanadas} porciones</small></td><td class="r">${dinero(Math.round(r.ingreso))}</td></tr>
+      <tr><td>Costo de participación</td><td class="r">${dinero(-r.participacion)}</td></tr><tr><td>Costo del producto<small>con buffer y empaque</small></td><td class="r">${dinero(-Math.round(r.costoProducto))}</td></tr>
       <tr class="total"><td>Utilidad del evento</td><td class="r">${dinero(Math.round(r.utilidad))}</td></tr></table>
     ${(e.plan || []).length ? `<div class="cintillo">Moldes a llevar</div>${e.plan.map(l => `<div class="insumorow"><span>${esc(R.get(l.recetaId) ? R.get(l.recetaId).nombre : '?')}</span><span class="folio">${l.moldes}</span></div>`).join('')}` : ''}
     ${ligados.length ? `<div class="cintillo">Pedidos ligados</div>${ligados.map(p => `<div class="insumorow"><span>${esc(p.folio)} · ${esc(p.clienteNombre || '')}</span><span class="folio">${dinero(totalPedido(p))}</span></div>`).join('')}` : ''}
