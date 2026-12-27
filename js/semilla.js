@@ -2,12 +2,19 @@
 // y compara una semilla nueva contra lo que ya hay (reporte de diferencias del importador).
 import { SELLO_SEMILLA, FORMATOS_INICIAL, PRESENTACIONES } from './modelo.js';
 import { contexto, costoReceta, ID_BASE_CREMA, ID_BASE_SOLETAS, ID_GRENETINA } from './costeo.js';
-import { canon, dinero } from './util.js';
+import { canon, dinero, ymd } from './util.js';
 
 const slug = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const sello = r => ({ ...r, createdAt: SELLO_SEMILLA, updatedAt: SELLO_SEMILLA, deviceId: 'semilla', deleted: false });
 /** Mismo precio en los canales de venta directa. */
 export const enDirecto = v => ({ WhatsApp: v, Mostrador: v, Evento: v });
+/**
+ * Alza general de precios (Griz, 27-dic-2026): +$5 en bowl, molde y pastel, en todos los canales, desde el 1 de enero de 2027.
+ * Los registros que ya traen el alza llevan `alza: ALZA.desde`; así nunca se suma dos veces, ni con dos equipos sincronizados.
+ */
+export const ALZA = { desde: '2027-01-01', monto: 5 };
+/** Suma `monto` a cada precio de { canal o clave: precio }. Los vacíos se quedan vacíos. */
+export const masMonto = (precios, monto) => Object.fromEntries(Object.entries(precios).map(([k, v]) => [k, typeof v === 'number' && v > 0 ? v + monto : v]));
 export const idReceta = num => 'receta-' + String(num).padStart(2, '0');
 
 /** Cómo se compra cada insumo (para existencias y lista de compras). Editable en la app. */
@@ -59,6 +66,7 @@ export const RECURSOS_INICIALES = [
 /**
  * @param leido resultado de leerRecetario()
  * @param opciones.rango 'max' (conservador, decisión de Griz del 11-nov-2026) | 'min'
+ * @param opciones.hoy   'YYYY-MM-DD': antes de la fecha del alza salen los precios anteriores
  */
 export function construirSemilla(leido, opciones = {}) {
   const rango = opciones.rango || 'max';
@@ -152,6 +160,15 @@ export function construirSemilla(leido, opciones = {}) {
     const precios = { Mostrador: o.precio, Evento: o.precio, WhatsApp: o.precio };
     if (o.rappi) precios.Rappi = o.rappi;
     productos.push(sello({ id: idOtro(o.nombre), linea: 'otros', nombre: o.nombre, presentacion: o.presentacion, precios, costo: o.costo, conRebanada: !!o.conRebanada, enPrueba: true, activo: true }));
+  }
+  // Alza de precios: antes de la fecha se descuenta; desde la fecha, todo sale marcado como "ya con alza".
+  const alza = leido.precios.alza, hoy = opciones.hoy || ymd();
+  if (alza && hoy < alza.desde) {
+    config.precios = masMonto(config.precios, -alza.monto);
+    for (const p of productos) if (p.linea !== 'otros') p.precios = masMonto(p.precios, -alza.monto);
+  } else if (hoy >= ALZA.desde) {
+    config.alza = ALZA.desde;
+    for (const p of productos) if (p.linea !== 'otros') p.alza = ALZA.desde;
   }
   return { insumos, recetas, productos, config: sello(config), recursos: RECURSOS_INICIALES.map(sello), avisos };
 }

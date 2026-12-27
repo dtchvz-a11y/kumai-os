@@ -4,7 +4,7 @@ import { Base } from './base.js';
 import { Sync, transporteFetch } from './sync.js';
 import { contexto } from './costeo.js';
 import { letraLibre, VERSION_APP } from './modelo.js';
-import { CONFIG_INICIAL, construirSemilla, sembrar } from './semilla.js';
+import { ALZA, CONFIG_INICIAL, construirSemilla, sembrar } from './semilla.js';
 import { esc, ymd, fechaLarga } from './util.js';
 import { migrar } from './migraciones.js';
 import * as hoy from './vistas/hoy.js';
@@ -89,12 +89,24 @@ export const app = {
   },
 
   // ---------- semilla del recetario ----------
-  async semilla() {
-    if (!this._semilla) {
-      const r = await fetch('datos/recetario-semilla.json');
-      this._semilla = construirSemilla((await r.json()).leido);
-    }
+  /** Semilla para un día dado: antes y después del alza de precios no es la misma. */
+  async semilla(hoy = this.hoy()) {
+    if (!this._leido) this._leido = (await (await fetch('datos/recetario-semilla.json')).json()).leido;
+    const conAlza = hoy >= ALZA.desde;
+    if (!this._semilla || this._semillaConAlza !== conAlza) { this._semilla = construirSemilla(this._leido, { hoy }); this._semillaConAlza = conAlza; }
     return this._semilla;
+  },
+  /** Ajustes de datos entre versiones y los que dependen de la fecha (el alza de precios). */
+  async ponerAlDia() {
+    this._dia = this.hoy();
+    const hechos = await migrar(this.base, { semilla: d => this.semilla(d), hoy: this._dia });
+    if (hechos.includes('alza de precios')) this.toast(`Precios nuevos: +$${ALZA.monto} en bowl, molde y pastel`, 6000);
+    return hechos;
+  },
+  /** La app puede pasar la noche abierta: al cambiar el día se revisa, con o sin sincronización. */
+  async revisarDia() {
+    if (this._dia === this.hoy()) return;
+    await this.ponerAlDia(); this.renderSuave();
   },
   async sembrar() { const s = await this.semilla(); await sembrar(this.base, s); return s; },
 
@@ -116,7 +128,7 @@ export const app = {
     if (!this.sync.transporte) { if (avisar) this.toast('Sincronización sin configurar: los datos viven solo en este equipo'); return this.sync.resumen(); }
     const r = await this.sync.sincronizar();
     if (r.fase === 'ok') {
-      await this.registrarDispositivo(); await migrar(this.base, { semilla: () => this.semilla() });
+      await this.registrarDispositivo(); await this.ponerAlDia();
       // Si al registrarse o migrar cambió algo (la letra de folio, por ejemplo), se sube de una vez: así el otro equipo lo ve antes de elegir la suya.
       if (this.base.pendientes().length) await this.sync.sincronizar();
     }
@@ -171,7 +183,7 @@ async function arrancar() {
   app.base.suscribir(motivo => {
     app.pintarSync();
     if (motivo === 'cambio') { clearTimeout(temporizador); temporizador = setTimeout(() => app.sincronizar(), 1500); }
-    if (motivo === 'remoto') app.renderSuave(); else if (motivo === 'importado') app.render();
+    if (motivo === 'remoto') app.renderSuave(); else if (motivo === 'importado') app.ponerAlDia().then(() => app.render()).catch(err => app.error(err)); // un respaldo viejo trae precios viejos
   });
   app.sync.suscribir(() => app.pintarSync());
 
@@ -183,10 +195,10 @@ async function arrancar() {
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') app.cerrarModal(); });
   window.addEventListener('online', () => app.sincronizar());
   window.addEventListener('offline', () => app.pintarSync());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { app.sincronizar(); app.renderSuave(); } });
-  setInterval(() => { if (!document.hidden && navigator.onLine) app.sincronizar(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { app.revisarDia().catch(err => app.error(err)); app.sincronizar(); app.renderSuave(); } });
+  setInterval(() => { app.revisarDia().catch(err => app.error(err)); if (!document.hidden && navigator.onLine) app.sincronizar(); }, 30000);
 
-  await migrar(app.base, { semilla: () => app.semilla() });
+  await app.ponerAlDia();
   app.render();
   app.sincronizar();
   if (sinDisco) app.toast('Este navegador no deja guardar datos: lo que captures se pierde al cerrar.', 8000);

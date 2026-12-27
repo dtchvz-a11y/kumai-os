@@ -1,6 +1,6 @@
 // KUMAI OS · ajustes de datos entre versiones. Cada paso revisa antes de tocar: correrlo dos veces no cambia nada.
-import { PRESENTACION, UNIDAD_REAL, enDirecto } from './semilla.js';
-import { canon, sumarDias } from './util.js';
+import { PRESENTACION, UNIDAD_REAL, ALZA, enDirecto, masMonto } from './semilla.js';
+import { canon, sumarDias, ymd } from './util.js';
 import { MOSTRADOR_INICIAL } from './motor.js';
 
 /** Presentaciones con las que salió la primera F1 (supuestos que Griz corrigió el 11-nov-2026). */
@@ -10,8 +10,11 @@ const VIEJAS = {
   'insumo-leche-condensada': { nombre: 'lata', cantidad: 267 },
 };
 
-/** `semilla` (opcional): función que devuelve la semilla del recetario, para sumar lo que traen versiones nuevas. */
-export async function migrar(base, { semilla = null } = {}) {
+/**
+ * `semilla` (opcional): función que devuelve la semilla del recetario para un día dado, para sumar lo que traen versiones nuevas.
+ * `hoy`: día de hoy, 'YYYY-MM-DD' (decide si ya entró el alza de precios).
+ */
+export async function migrar(base, { semilla = null, hoy = ymd() } = {}) {
   const hechos = [];
   const cfg = base.get('config', 'config');
   if (!cfg) return hechos;
@@ -74,10 +77,38 @@ export async function migrar(base, { semilla = null } = {}) {
   // 8. Bowl de 12 oz y pastel KUMAI (Recetario v4.4.1, aprobado por Griz el 27-dic-2026). Una sola vez: la marca es config.formatos.
   if (semilla && !base.get('config', 'config').formatos) {
     let s = null;
-    try { s = await semilla(); } catch (e) { /* se intenta en el siguiente arranque */ }
+    try { s = await semilla(sumarDias(ALZA.desde, -1)); } catch (e) { /* se intenta en el siguiente arranque */ } // precios de antes del alza: el paso 9 la suma
     if (s && s.config.formatos) { await altaDeFormatos(base, s); hechos.push('bowl y pastel'); }
   }
+  // 9. Alza general desde el 1 de enero de 2027 (Recetario v4.5). Antes de esa fecha los precios no se mueven.
+  const c9 = base.get('config', 'config');
+  if (c9.recetarioVersion === '4.4.1' && semilla) { // de la 4.4.1 a la 4.5 solo cambian los precios
+    try { const s = await semilla(hoy); if (s.config.recetarioVersion === '4.5') await base.guardar('config', { ...c9, recetarioVersion: '4.5' }); } catch (e) { /* se intenta en el siguiente arranque */ }
+  }
+  if (c9.formatos && hoy >= ALZA.desde && await subirPrecios(base, semilla, hoy)) hechos.push('alza de precios');
   return hechos;
+}
+
+/** Suma el alza a cada precio que no la traiga, sobre lo que haya (también lo cambiado a mano). Las otras líneas no suben. */
+async function subirPrecios(base, semilla, hoy) {
+  const prods = base.lista('productos').filter(p => p.linea !== 'otros' && p.alza !== ALZA.desde).map(p => ({ ...p, precios: masMonto(p.precios, ALZA.monto), alza: ALZA.desde }));
+  if (prods.length) await base.guardarVarios('productos', prods);
+  const c = base.get('config', 'config');
+  if (c.alza === ALZA.desde) return prods.length > 0;
+  // Notas del recetario que citan precio o margen: se cambian solo si lo único distinto son los números.
+  try {
+    const s = semilla && await semilla(hoy), sinNumeros = t => t.replace(/\d+/g, '#'), recetas = [];
+    for (const n of s ? s.recetas : []) {
+      const r = n.tipo === 'sabor' && base.get('recetas', n.id);
+      if (!r || r.deleted) continue;
+      const nuevas = new Map((n.notas || []).filter(x => /margen|precio/i.test(x)).map(x => [sinNumeros(x), x]));
+      const notas = (r.notas || []).map(x => nuevas.get(sinNumeros(x)) || x);
+      if (notas.some((x, i) => x !== r.notas[i])) recetas.push({ ...r, notas });
+    }
+    if (recetas.length) await base.guardarVarios('recetas', recetas);
+  } catch (e) { /* sin semilla a la mano: suben los precios y las notas se quedan como estaban */ }
+  await base.guardar('config', { ...base.get('config', 'config'), precios: masMonto(c.precios, ALZA.monto), alza: ALZA.desde });
+  return true;
 }
 
 /** Productos de pastel, precios de Rappi del bowl, sabores sin promo y vida de venta. Respeta lo que Griz haya cambiado a mano. */
