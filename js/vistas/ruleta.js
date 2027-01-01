@@ -32,15 +32,15 @@ function kpis(app, c) {
 }
 
 function filaPremio(p, i, prob) {
-  const sel = (f, opciones, v) => `<select data-entrada="ruleta.campo" data-i="${i}" data-f="${f}">${opciones.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-  const num = (f, etq, v) => `<div><label>${etq}</label><input type="number" inputmode="numeric" min="0" value="${esc(v)}" data-entrada="ruleta.campo" data-i="${i}" data-f="${f}"></div>`;
+  const sel = (f, opciones, v) => `<select id="rl-${i}-${f}" data-entrada="ruleta.campo" data-i="${i}" data-f="${f}">${opciones.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  const num = (f, etq, v) => `<div><label for="rl-${i}-${f}">${etq}</label><input id="rl-${i}-${f}" type="number" inputmode="numeric" min="0" value="${esc(v)}" data-entrada="ruleta.campo" data-i="${i}" data-f="${f}"></div>`;
   return `<div class="rl-premio">
     <div class="rl-cab"><i class="rl-sw" id="rlSw${i}" style="background:${(COLORES[p.color] || COLORES.terracota)[0]}"></i>
       <input class="rl-texto" maxlength="22" value="${esc(p.texto)}" data-entrada="ruleta.campo" data-i="${i}" data-f="texto" aria-label="Texto en la ruleta">
       <b class="rl-prob" id="rlP${i}">${(prob * 100).toFixed(1)}%</b></div>
-    <label>Lo que lee el cliente</label><input value="${esc(p.detalle)}" data-entrada="ruleta.campo" data-i="${i}" data-f="detalle">
+    <label for="rl-${i}-detalle">Lo que lee el cliente</label><input id="rl-${i}-detalle" value="${esc(p.detalle)}" data-entrada="ruleta.campo" data-i="${i}" data-f="detalle">
     <div class="tres">${num('peso', 'Peso', p.peso)}${num('tope', 'Tope por día', p.tope)}${num('costo', 'Te cuesta $', p.costo)}</div>
-    <div class="dos"><div><label>Tipo</label>${sel('tipo', Object.entries(TIPOS), p.tipo)}</div><div><label>Color</label>${sel('color', Object.keys(COLORES).map(k => [k, k]), p.color)}</div></div>
+    <div class="dos"><div><label for="rl-${i}-tipo">Tipo</label>${sel('tipo', Object.entries(TIPOS), p.tipo)}</div><div><label for="rl-${i}-color">Color</label>${sel('color', Object.keys(COLORES).map(k => [k, k]), p.color)}</div></div>
     <button class="ghost" data-accion="ruleta.quitar" data-i="${i}">Quitar opción</button></div>`;
 }
 
@@ -69,7 +69,7 @@ export function render(app) {
       ${th.costo > 0 ? (cerradoAlDia ? `<div class="smallnote">Ya está en Dinero como gasto de Promociones.</div>` : `<button class="secondary" style="width:100%;margin:8px 0" data-accion="ruleta.cerrar" data-fecha="${hoy}">Cerrar día · pasar ${dinero(th.costo)} a Dinero</button>`) : ''}
     </div>
     <div class="taskday"><h3>Canjear cupón</h3>
-      <input id="rlBuscar" placeholder="Código, ej. K1206-7QX" autocapitalize="characters" value="${esc(app.ui.rlCupon || '')}" data-entrada="ruleta.buscar">
+      <input id="rlBuscar" aria-label="Código del cupón" placeholder="Código, ej. K1206-7QX" autocapitalize="characters" value="${esc(app.ui.rlCupon || '')}" data-entrada="ruleta.buscar">
       <div id="rlCupon">${cuponHtml(app)}</div></div>
     <div class="taskday"><h3>Premios</h3>
       <div id="rlKpis">${kpis(app, c)}</div>
@@ -77,9 +77,9 @@ export function render(app) {
       ${c.premios.map((p, i) => filaPremio(p, i, r.prob[i])).join('')}
       <div class="dos" style="margin:10px 0"><button class="secondary" data-accion="ruleta.agregar">+ Agregar opción</button><button class="secondary" data-accion="ruleta.restaurar">Restaurar recomendados</button></div></div>
     <div class="taskday"><h3>General</h3>
-      <label>Texto de compra mínima</label><input value="${esc(c.minimo)}" data-entrada="ruleta.general" data-f="minimo">
-      <div class="dos"><div><label>PIN para salir del juego</label><input inputmode="numeric" maxlength="4" value="${esc(c.pin)}" data-entrada="ruleta.general" data-f="pin"></div>
-      <div><label>Sonido</label><button class="secondary" style="width:100%" data-accion="ruleta.sonido">${c.sonido ? 'Activado' : 'En silencio'}</button></div></div>
+      <label for="rlMinimo">Texto de compra mínima</label><input id="rlMinimo" value="${esc(c.minimo)}" data-entrada="ruleta.general" data-f="minimo">
+      <div class="dos"><div><label for="rlPin">PIN para salir del juego</label><input id="rlPin" inputmode="numeric" maxlength="4" value="${esc(c.pin)}" data-entrada="ruleta.general" data-f="pin"></div>
+      <div><label for="rlSonido">Sonido</label><button id="rlSonido" class="secondary" style="width:100%" data-accion="ruleta.sonido">${c.sonido ? 'Activado' : 'En silencio'}</button></div></div>
       <div class="smallnote">En la tablet activa "No suspender" o deja la ruleta abierta: la app pide que la pantalla no se apague mientras juega.</div></div>
     ${hist.length ? `<div class="taskday"><h3>Domingos anteriores</h3><table class="tabla"><tr><th>Día</th><th class="r">Giros</th><th class="r">Costo</th></tr>${hist.map(d => { const t = totalesDia(d); return `<tr><td>${esc(fechaCorta(d.fecha))}</td><td class="r">${t.giros}</td><td class="r">${dinero(t.costo)}</td></tr>`; }).join('')}</table></div>` : ''}`;
 }
@@ -174,7 +174,7 @@ export function abrirJuego(app) {
   $('rjGirar').onclick = girar;
   $('rjSon').onclick = async () => { const c2 = conf(app); c2.sonido = !c2.sonido; await guardarConf(app, c2); pintarSonido(); if (c2.sonido) tic(); };
   $('rjPant').onclick = () => pantallaCompleta(true);
-  $('rjSalir').onclick = () => { J.pin = ''; pintarPin(); $('rjPin').classList.add('on'); };
+  $('rjSalir').onclick = pedirPin;
   $('rjPad').onclick = ev => teclaPin(ev.target.dataset.k);
   $('rjOk').onclick = () => { $('rjRes').classList.remove('on'); if ($('rjOk').dataset.otra) setTimeout(girar, 250); };
   J.ro = new ResizeObserver(dibujar); J.ro.observe($('rjCanvas'));
@@ -310,6 +310,7 @@ async function terminar(p, fecha) {
 }
 
 // ---------- PIN para salir ----------
+export function pedirPin() { if (!J) return; J.pin = ''; pintarPin(); $('rjPin').classList.add('on'); }
 function pintarPin() { $('rjDots').textContent = '●'.repeat(J.pin.length) + '○'.repeat(4 - J.pin.length); }
 function teclaPin(k) {
   if (k == null || !J) return;

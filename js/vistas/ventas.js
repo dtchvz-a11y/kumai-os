@@ -75,9 +75,9 @@ function eventosHtml(app) {
   if (!evs.length) return h + `<div class="empty"><div class="big">Sin eventos</div>Anota aquí FICO13, el Andador y los pedidos de evento: estatus, costo de participación y cuántos moldes llevar.</div>`;
   h += `<div class="grid2"><div class="stat"><div class="n">${em.cotizado}</div><div class="l">Cotizados</div></div><div class="stat"><div class="n">${em.confirmado + em.anticipo}</div><div class="l">Confirmados o con anticipo</div></div>
     <div class="stat"><div class="n">${em.entregado + em.cerrado}</div><div class="l">Entregados o cerrados</div></div><div class="stat"><div class="n">${em.conversionPct ?? '—'}%</div><div class="l">De cotizado a ganado · ${em.cancelado} cancelados</div></div></div>`;
-  h += evs.map(e => { const r = an.resultadoEvento(e, d, costo); return `<div class="ticket" data-accion="ventas.verEvento" data-id="${esc(e.id)}"><div class="row1"><span class="folio">${esc(e.nombre)}</span><span class="tag ${e.estatus === 'cancelado' ? '' : 'OP'}">${esc(e.estatus)}</span></div>
+  h += evs.map(e => { const r = an.resultadoEvento(e, d, costo); return `<button type="button" class="ticket" data-accion="ventas.verEvento" data-id="${esc(e.id)}"><div class="row1"><span class="folio">${esc(e.nombre)}</span><span class="tag ${e.estatus === 'cancelado' ? '' : 'OP'}">${esc(e.estatus)}</span></div>
     <div class="detalle">${esc(fechaCorta(e.fechaInicio))}${e.fechaFin && e.fechaFin !== e.fechaInicio ? ' a ' + esc(fechaCorta(e.fechaFin)) : ''} · ${esc(an.TIPOS_EVENTO[e.tipo] || '')}${e.sede ? ' · ' + esc(e.sede) : ''}</div>
-    <div class="foot"><span>Venta ${dinero(Math.round(r.ingreso))} · costo ${dinero(Math.round(r.participacion + r.costoProducto))}</span><span>${r.ingreso ? 'Utilidad ' + dinero(Math.round(r.utilidad)) : `${(e.plan || []).reduce((s, l) => s + l.moldes, 0)} moldes planeados`}</span></div></div>`; }).join('');
+    <div class="foot"><span>Venta ${dinero(Math.round(r.ingreso))} · costo ${dinero(Math.round(r.participacion + r.costoProducto))}</span><span>${r.ingreso ? 'Utilidad ' + dinero(Math.round(r.utilidad)) : `${(e.plan || []).reduce((s, l) => s + l.moldes, 0)} moldes planeados`}</span></div></button>`; }).join('');
   return h;
 }
 
@@ -124,8 +124,10 @@ export const acciones = {
   verEvento: (app, d) => ver(app, d.id),
   async guardarEvento(app) {
     const v = id => document.getElementById(id).value, e = app.ui.evento;
-    if (!v('eNom').trim()) return app.toast('Falta el nombre');
-    if (v('eFin') < v('eIni')) return app.toast('La fecha final es antes que la inicial');
+    const faltan = [];
+    if (!v('eNom').trim()) faltan.push(['eNom', 'Escribe el nombre del evento']);
+    if (v('eFin') < v('eIni')) faltan.push(['eFin', 'La fecha final es antes que la inicial']);
+    if (app.errores(faltan)) return;
     const plan = [...document.querySelectorAll('[data-plan]')].map(i => ({ recetaId: i.dataset.plan, moldes: Math.max(0, Math.round(Number(i.value) || 0)) })).filter(l => l.moldes > 0);
     const g = await app.base.guardar('eventos', { ...e, nombre: v('eNom').trim(), sede: v('eSede').trim(), fechaInicio: v('eIni'), fechaFin: v('eFin'), tipo: v('eTipo'), estatus: v('eEst'), costoParticipacion: Number(v('eCosto')) || 0, plan, notas: v('eNotas').trim() });
     app.ui.evento = null; app.render(); ver(app, g.id); app.toast('Evento guardado');
@@ -136,5 +138,9 @@ export const acciones = {
     await app.base.guardar('gastos', { fecha: app.hoy(), categoria: 'Eventos', concepto: 'Participación · ' + e.nombre, proveedor: e.sede || '', monto: Number(e.costoParticipacion) || 0, deducible: false, conFactura: false, comprobante: '', eventoId: e.id });
     app.render(); ver(app, d.id); app.toast('Gasto anotado en Dinero');
   },
-  async borrarEvento(app, d) { await app.base.borrar('eventos', d.id); app.cerrarModal(); app.render(); app.toast('Evento eliminado'); },
+  async borrarEvento(app, d) {
+    const e = app.base.get('eventos', d.id);
+    if (!await app.confirmar({ titulo: `¿Eliminar ${e.nombre}?`, texto: 'Se borra el evento con su plan de moldes. Los pedidos y gastos ligados se quedan. No se puede deshacer.', si: 'Eliminar evento' })) return;
+    await app.base.borrar('eventos', d.id); app.cerrarModal(); app.render(); app.toast('Evento eliminado');
+  },
 };

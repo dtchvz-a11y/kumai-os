@@ -1,36 +1,48 @@
 // KUMAI OS · Pedidos: captura rápida, lista, calendario, pagos y mensaje de WhatsApp
-import { esc, dinero, ymd, sumarDias, fechaCorta, fechaLarga, fechaHumana, deYmd } from '../util.js';
+import { esc, dinero, ymd, sumarDias, fechaCorta, fechaLarga, fechaHumana, deYmd, clonar } from '../util.js';
+import { quitarError } from '../pantalla.js';
 import {
   CANALES, ESTATUS, ESTATUS_ETIQUETA, PRESENTACIONES, siguienteFolio, totalPedido, totalLineas, pagado, saldo, estadoPago,
   moldesPedido, pedidoActivo, pedidoAbierto, textoLinea, normalizarTelefono, precioPromo, porcionesDe,
 } from '../modelo.js';
 import { mensajeConfirmacion, mensajeRecordatorio, mensajeSaldo, enlaceWhatsApp } from '../plantillas.js';
 import { cabePedido } from '../motor.js';
-import { entregarPedido } from '../operacion.js';
+import { entregarPedido, quitarEntregado } from '../operacion.js';
 
 const PAGO_ETIQUETA = { pagado: 'Pagado', parcial: 'Anticipo', pendiente: 'Por cobrar' };
+const METODOS = ['transferencia', 'efectivo', 'tarjeta', 'Rappi'];
 const moldesTxt = n => (Number.isInteger(n) ? n : n.toFixed(1)) + (n === 1 ? ' molde' : ' moldes');
 const ordenar = ps => ps.sort((a, b) => (a.fechaEntrega + (a.horaEntrega || '')).localeCompare(b.fechaEntrega + (b.horaEntrega || '')) || a.folio.localeCompare(b.folio));
 
 export function ticketHtml(app, p) {
   const rec = app.recetasPorId();
   const ep = estadoPago(p);
-  return `<div class="ticket" data-accion="pedidos.ver" data-id="${esc(p.id)}">
+  const sel = panel(app) && app.ui.ped && app.ui.ped.sel === p.id;
+  return `<button type="button" class="ticket${sel ? ' sel' : ''}" ${sel ? 'aria-current="true"' : ''} data-accion="pedidos.ver" data-id="${esc(p.id)}">
     <div class="row1"><span class="folio">${esc(p.folio)}</span>
       <span><span class="tag ${esc(p.canal)}">${esc(p.canal)}</span>${p.prueba ? ' <span class="tag prueba">Prueba</span>' : ''}</span></div>
     <div class="cliente">${esc(p.clienteNombre || 'Sin nombre')}</div>
     <div class="detalle">${p.lineas.map(l => esc(textoLinea(l, rec))).join(' · ')}</div>
     <div class="foot"><span>${esc(fechaCorta(p.fechaEntrega))}${p.horaEntrega ? ' · ' + esc(p.horaEntrega) : ''} · <span class="estado est-${p.estatus}">${ESTATUS_ETIQUETA[p.estatus]}</span></span>
       <span>${dinero(totalPedido(p))} <span class="pago-pill pago-${ep}">${PAGO_ETIQUETA[ep]}</span></span></div>
-  </div>`;
+  </button>`;
 }
 
 function estado(app) {
   return app.ui.ped || (app.ui.ped = { modo: 'lista', filtro: 'abiertos', mes: app.hoy().slice(0, 7), dia: null });
 }
 
+/** En PC el detalle va a la derecha de la lista; en celular se abre como ventana. */
+const panel = app => app.vista === 'pedidos' && app.ancha();
+
 export function render(app) {
-  const u = estado(app);
+  const u = estado(app), lista = listaHtml(app, u);
+  if (!panel(app) || !app.base.lista('pedidos').length) return lista;
+  const p = u.sel && app.base.get('pedidos', u.sel);
+  return `<div class="ped-pc"><div>${lista}</div><aside class="ped-detalle" aria-label="Detalle del pedido">${p && !p.deleted ? detalleHtml(app, p) : '<div class="mini">Elige un pedido de la lista para ver su detalle, cobrarlo o cambiar su estatus.</div>'}</aside></div>`;
+}
+
+function listaHtml(app, u) {
   const todos = app.base.lista('pedidos');
   let h = `<h2 class="viewtitle">Pedidos</h2>
     <div class="seg"><button class="${u.modo === 'lista' ? 'on' : ''}" data-accion="pedidos.modo" data-modo="lista">Lista</button>
@@ -100,24 +112,66 @@ function formHtml(app) {
   const rapidas = [[hoy, 'Hoy'], [sumarDias(hoy, 1), 'Mañana']];
   for (let i = 2; i <= 7 && rapidas.length < 4; i++) { const d = sumarDias(hoy, i); const dia = deYmd(d).getDay(); if (dia === 6) rapidas.push([d, 'Sábado']); if (dia === 0) rapidas.push([d, 'Domingo']); }
   return `<h3>${f.id ? 'Editar ' + esc(f.folio) : 'Nuevo pedido'}</h3>
-    <label>Canal</label>
+    ${borradorHtml(app)}
+    <div class="rotulo">Canal</div>
     <div class="seg">${CANALES.map(c => `<button type="button" class="${f.canal === c ? 'on' : ''}" data-accion="pedidos.formCanal" data-canal="${c}">${c}</button>`).join('')}</div>
     <div class="dos"><div><label for="fNombre">Cliente</label><input id="fNombre" list="listaClientes" autocomplete="off" value="${esc(f.clienteNombre)}" data-entrada="pedidos.nombre" placeholder="${f.canal === 'Rappi' || f.canal === 'Mostrador' ? f.canal : 'Nombre'}">
       <datalist id="listaClientes">${clientes.map(c => `<option value="${esc(c.nombre)}">`).join('')}</datalist></div>
       <div><label for="fTel">WhatsApp</label><input id="fTel" type="tel" inputmode="tel" value="${esc(f.telefono)}" data-entrada="pedidos.campo" data-campo="telefono" placeholder="449…"></div></div>
     <div id="fPromoBox">${promoHtml(app)}</div>
     ${f.canal === 'Evento' && eventos.length ? `<label for="fEvento">Evento</label><select id="fEvento" data-entrada="pedidos.campo" data-campo="eventoId"><option value="">Sin ligar</option>${eventos.map(e => `<option value="${esc(e.id)}" ${f.eventoId === e.id ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('')}</select>` : ''}
-    <label>Entrega</label>
+    <div class="rotulo">Entrega</div>
     <div class="chips" id="fFechas">${rapidas.map(([d, t]) => `<button type="button" class="chip ${f.fecha === d ? 'on' : ''}" data-accion="pedidos.formFecha" data-fecha="${d}">${t}</button>`).join('')}</div>
     <div class="dos" style="margin-top:8px"><input type="date" id="fFecha" value="${esc(f.fecha)}" data-entrada="pedidos.fecha" aria-label="Fecha de entrega">
       <input type="time" value="${esc(f.hora)}" data-entrada="pedidos.campo" data-campo="hora" aria-label="Hora de entrega"></div>
-    <label>Sabores</label>
+    <div class="rotulo">Sabores</div>
     <div id="fSabores">${saboresHtml(app)}</div>
     <div class="dos"><div><label for="fEnvio">Envío $</label><input id="fEnvio" type="number" inputmode="decimal" min="0" value="${esc(f.envio)}" data-entrada="pedidos.campo" data-campo="envio" placeholder="0"></div>
-    ${f.id ? '<div></div>' : `<div><label for="fAnt">Anticipo $</label><input id="fAnt" type="number" inputmode="decimal" min="0" value="${esc(f.anticipo)}" data-entrada="pedidos.campo" data-campo="anticipo" placeholder="0"></div>`}</div>
+    <div></div></div>
+    ${f.id ? '' : `<div class="dos"><div><label for="fAnt">Anticipo $</label><input id="fAnt" type="number" inputmode="decimal" min="0" value="${esc(f.anticipo)}" data-entrada="pedidos.campo" data-campo="anticipo" placeholder="0"></div>
+      <div><label for="fMetodo">Cómo lo pagó</label><select id="fMetodo" data-entrada="pedidos.campo" data-campo="metodo">${METODOS.map(m => `<option ${f.metodo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div>`}
     <label for="fNotas">Notas</label><textarea id="fNotas" data-entrada="pedidos.campo" data-campo="notas" placeholder="Dirección, dedicatoria, cambios…">${esc(f.notas)}</textarea>
     <div id="fTotal">${totalHtml(app)}</div>
-    <div class="modal-actions"><button class="secondary" data-accion="app.cerrarModal">Cancelar</button><button class="primary" data-accion="pedidos.guardar">Guardar pedido</button></div>`;
+    <div class="pie-form"><div id="fPie">${pieHtml(app)}</div><button class="secondary" data-accion="app.cerrarModal">Cancelar</button><button class="primary" data-accion="pedidos.guardar">Guardar</button></div>`;
+}
+
+// ---------- borrador: cerrar sin guardar no borra lo capturado ----------
+const huellaForm = f => JSON.stringify([f.clienteNombre, f.telefono, f.canal, f.fecha, f.hora, Object.entries(f.cant).filter(([, n]) => n), f.envio, f.anticipo, f.notas, f.eventoId, f.promo]);
+const llaveBorrador = f => f.id || 'nuevo';
+const borradores = app => app.base.meta.borradoresPedido || {};
+async function ponerBorrador(app, llave, f) {
+  const b = { ...borradores(app) };
+  if (f) b[llave] = clonar(f); else delete b[llave];
+  await app.base.metaSet('borradoresPedido', b); // solo en este equipo: no se sincroniza
+}
+export function guardarBorrador(app) {
+  const f = app.ui.form;
+  if (!f || huellaForm(f) === f.inicial) return false;
+  ponerBorrador(app, llaveBorrador(f), f).catch(err => app.error(err));
+  return true;
+}
+/** La ventana se cerró (Cancelar, Atrás, Escape o tocar fuera) sin guardar el pedido. */
+export function alCerrar(app) {
+  const f = app.ui.form; if (!f) return;
+  if (guardarBorrador(app)) app.toast('Pedido sin guardar: quedó como borrador', 6000, { texto: 'Seguir', fn: () => recuperar(app, llaveBorrador(f)) });
+  app.ui.form = null;
+}
+function borradorHtml(app) {
+  const f = app.ui.form, b = borradores(app)[llaveBorrador(f)];
+  if (!b || f.recuperado) return '';
+  const n = Object.values(b.cant).reduce((s, x) => s + x, 0);
+  return `<div class="alert" id="fBorrador"><div><b>Dejaste un pedido sin guardar</b>${b.clienteNombre ? ` de ${esc(b.clienteNombre)}` : ''}${n ? ` con ${n} ${n === 1 ? 'pieza' : 'piezas'}` : ''}.
+    <div class="chips"><button type="button" class="chip" data-accion="pedidos.recuperar">Recuperarlo</button><button type="button" class="chip" data-accion="pedidos.descartar">Descartarlo</button></div></div></div>`;
+}
+function recuperar(app, llave) {
+  const b = borradores(app)[llave]; if (!b) return;
+  const f = app.ui.form = { ...clonar(b), recuperado: true }, hoy = app.hoy();
+  if (!f.id && f.fecha < hoy) f.fecha = sumarDias(hoy, 1); // un borrador de ayer no se guarda con fecha pasada
+  app.modal(formHtml(app));
+}
+function pieHtml(app) {
+  const f = app.ui.form, total = lineasDeForm(app).reduce((s, l) => s + l.cantidad * l.precioUnit, 0) + (Number(f.envio) || 0);
+  return `<span>${f.cabe === false ? '<b class="nocabe">No cabe ese día</b>' : 'Total'}</span><span class="num">${dinero(total)}</span>`;
 }
 
 function promoHtml(app) {
@@ -175,8 +229,7 @@ function saboresHtml(app) {
 function totalHtml(app) {
   const f = app.ui.form, rec = app.recetasPorId();
   const lineas = lineasDeForm(app);
-  const total = lineas.reduce((s, l) => s + l.cantidad * l.precioUnit, 0) + (Number(f.envio) || 0);
-  let cabe = '';
+  let cabe = ''; f.cabe = undefined;
   if (lineas.length && f.fecha) {
     const r = cabePedido(app.motorEntrada(14), { id: f.id, folio: f.folio, fechaEntrega: f.fecha, lineas });
     f.cabe = r.cabe;
@@ -185,15 +238,16 @@ function totalHtml(app) {
     else cabe = `<div class="cabe no"><b>No cabe.</b> ${esc(r.motivo.replace(/(\d{4}-\d{2}-\d{2})/g, x => fechaCorta(x)))}${r.alternativa ? ` Sí cabe el ${esc(fechaLarga(r.alternativa))}.` : ' Tampoco en los 7 días siguientes.'}
       ${r.alternativa ? `<div><button type="button" class="chip" data-accion="pedidos.formFecha" data-fecha="${r.alternativa}">Cambiar a ${esc(fechaCorta(r.alternativa))}</button></div>` : ''}</div>`;
   }
-  return `${cabe}<div class="lineas">${lineas.length ? lineas.map(l => esc(textoLinea(l, rec))).join(' · ') : 'Agrega al menos un sabor.'}</div>
-    <div class="totalbar"><span>Total</span><span class="num">${dinero(total)}</span></div>`;
+  return `${cabe}<div class="lineas">${lineas.length ? lineas.map(l => esc(textoLinea(l, rec))).join(' · ') : 'Agrega al menos un sabor.'}</div>`;
 }
 
 function refrescarForm(app, todo = false) {
-  if (todo) { app.modal(formHtml(app)); return; }
+  if (todo) { app.modal(formHtml(app), { mismo: true }); return; }
   const s = document.getElementById('fSabores'), t = document.getElementById('fTotal');
-  if (s) s.innerHTML = saboresHtml(app);
-  if (t) t.innerHTML = totalHtml(app);
+  if (s) app.pintar(s, saboresHtml(app));
+  if (t) app.pintar(t, totalHtml(app));
+  const pie = document.getElementById('fPie'); if (pie) pie.innerHTML = pieHtml(app);
+  if (lineasDeForm(app).length) quitarError('fSabores');
 }
 
 function abrirForm(app, p = null, fecha = null) {
@@ -202,7 +256,7 @@ function abrirForm(app, p = null, fecha = null) {
     id: p ? p.id : null, folio: p ? p.folio : '', clienteNombre: p ? p.clienteNombre : '', telefono: '', canal: p ? p.canal : 'WhatsApp',
     fecha: p ? p.fechaEntrega : (fecha || sumarDias(hoy, 1)), hora: p ? (p.horaEntrega || '') : '', pres: 'rebanada', cant: {}, precioFijo: {},
     promo: !!(p && p.lineas.some(l => l.promo)), amigo: false, amigoTocado: false,
-    envio: p && p.envio ? p.envio : '', eventoId: p ? (p.eventoId || '') : '', anticipo: '', notas: p ? (p.notas || '') : '', verReserva: false, prueba: !!(p && p.prueba),
+    envio: p && p.envio ? p.envio : '', eventoId: p ? (p.eventoId || '') : '', anticipo: '', metodo: 'transferencia', notas: p ? (p.notas || '') : '', verReserva: false, prueba: !!(p && p.prueba),
   };
   if (p) {
     const c = p.clienteId && app.base.get('clientes', p.clienteId);
@@ -210,6 +264,7 @@ function abrirForm(app, p = null, fecha = null) {
     f.amigo = !!(c && c.amigo);
     for (const l of p.lineas) { const k = l.recetaId + '|' + l.presentacion; f.cant[k] = l.cantidad; f.precioFijo[k] = l.precioUnit; }
   }
+  f.inicial = huellaForm(f);
   app.modal(formHtml(app));
 }
 
@@ -240,14 +295,14 @@ function detalleHtml(app, p) {
       ${(p.pagos || []).map(x => `<tr><td>Pago ${esc(fechaCorta(x.fecha))} · ${esc(x.metodo || '')}</td><td class="r">${dinero(-x.monto)}</td></tr>`).join('')}
       <tr><td><b>${s > 0 ? 'Resta' : 'Saldo'}</b></td><td class="r"><span class="pago-pill pago-${ep}">${s > 0 ? dinero(s) : 'Pagado'}</span></td></tr></table>
     ${p.notas ? `<div class="mini" style="margin:8px 0">Notas: ${esc(p.notas)}</div>` : ''}
-    <label>Estatus</label>
+    <div class="rotulo">Estatus</div>
     <div class="chips">${ESTATUS.filter(e => e !== 'cancelado').map(e => `<button class="chip ${p.estatus === e ? 'on' : ''}" data-accion="pedidos.estatus" data-id="${esc(p.id)}" data-estatus="${e}">${ESTATUS_ETIQUETA[e]}</button>`).join('')}</div>
     ${p.estatus === 'cancelado' ? '<div class="alert"><div><b>Pedido cancelado.</b> Toca un estatus para reactivarlo.</div></div>' : ''}
     ${s > 0 && p.estatus !== 'cancelado' ? `<label for="pMonto">Registrar pago</label>
       <div class="fila"><input id="pMonto" class="crece" type="number" inputmode="decimal" min="0" value="${s}">
-      <select id="pMetodo" style="flex:0 0 138px"><option>transferencia</option><option>efectivo</option><option>tarjeta</option><option>Rappi</option></select></div>
+      <select id="pMetodo" style="flex:0 0 150px" aria-label="Método de pago">${METODOS.map(m => `<option>${m}</option>`).join('')}</select></div>
       <div class="acciones"><button class="secondary" data-accion="pedidos.pago" data-id="${esc(p.id)}">Guardar pago</button></div>` : ''}
-    <label>Mensaje de confirmación</label>
+    <div class="rotulo">Mensaje de confirmación</div>
     <pre class="mensaje" id="msgConf">${esc(msg)}</pre>
     <div class="acciones h"><a class="primary" href="${esc(enlaceWhatsApp(tel, msg))}" target="_blank" rel="noopener">Abrir WhatsApp</a>
       <button class="secondary" data-accion="pedidos.copiar" data-id="${esc(p.id)}" data-cual="confirmacion">Copiar</button></div>
@@ -255,11 +310,12 @@ function detalleHtml(app, p) {
       ${s > 0 ? `<button class="chip" data-accion="pedidos.copiar" data-id="${esc(p.id)}" data-cual="saldo">Copiar aviso de saldo</button>` : ''}</div>
     <div class="acciones h" style="margin-top:22px"><button class="secondary" data-accion="pedidos.editar" data-id="${esc(p.id)}">Editar</button>
       ${p.estatus === 'cancelado' ? `<button class="peligro" data-accion="pedidos.eliminar" data-id="${esc(p.id)}">Eliminar</button>` : `<button class="peligro" data-accion="pedidos.estatus" data-id="${esc(p.id)}" data-estatus="cancelado">Cancelar pedido</button>`}</div>
-    <div class="acciones"><button class="ghost" data-accion="app.cerrarModal">Cerrar</button></div>`;
+    ${panel(app) ? '' : '<div class="acciones"><button class="ghost" data-accion="app.cerrarModal">Cerrar</button></div>'}`;
 }
 
 function verPedido(app, id) {
   const p = app.base.get('pedidos', id);
+  if (panel(app)) { const u = estado(app); u.sel = p && !p.deleted ? id : null; app.cerrarModal(); app.render(); return; }
   if (p && !p.deleted) app.modal(detalleHtml(app, p)); else app.cerrarModal();
 }
 
@@ -273,6 +329,8 @@ export const acciones = {
   dia: (app, d) => { const u = estado(app); u.dia = u.dia === d.dia ? null : d.dia; app.render(); },
   nuevo: (app, d) => abrirForm(app, null, d.fecha || null),
   editar: (app, d) => abrirForm(app, app.base.get('pedidos', d.id)),
+  recuperar: app => recuperar(app, llaveBorrador(app.ui.form)),
+  async descartar(app) { await ponerBorrador(app, llaveBorrador(app.ui.form), null); const b = document.getElementById('fBorrador'); if (b) b.remove(); },
   ver: (app, d) => verPedido(app, d.id),
 
   formCanal: (app, d) => {
@@ -307,9 +365,11 @@ export const acciones = {
   async guardar(app) {
     const f = app.ui.form;
     const lineas = lineasDeForm(app);
-    if (!lineas.length) return app.toast('Agrega al menos un sabor');
-    if (!f.fecha) return app.toast('Falta la fecha de entrega');
-    if (!(f.clienteNombre || '').trim() && !['Rappi', 'Mostrador'].includes(f.canal)) return app.toast('Falta el nombre del cliente');
+    const faltan = [];
+    if (!(f.clienteNombre || '').trim() && !['Rappi', 'Mostrador'].includes(f.canal)) faltan.push(['fNombre', 'Escribe el nombre del cliente']);
+    if (!f.fecha) faltan.push(['fFecha', 'Elige la fecha de entrega']);
+    if (!lineas.length) faltan.push(['fSabores', 'Agrega al menos un sabor']);
+    if (app.errores(faltan)) return;
     const c = await clienteDe(app, f);
     const previo = f.id ? app.base.get('pedidos', f.id) : null;
     const p = previo ? { ...previo } : { tipo: f.canal === 'Evento' ? 'EVT' : 'IND', pagos: [], estatus: 'pendiente', descuento: 0 };
@@ -318,13 +378,14 @@ export const acciones = {
       const r = siguienteFolio(app.base.todos('pedidos'), p.tipo, letra, app.base.meta[llave] || 0);
       p.folio = r.folio; await app.base.metaSet(llave, r.contador);
       const ant = Number(f.anticipo) || 0;
-      if (ant > 0) p.pagos = [{ fecha: app.hoy(), monto: ant, metodo: 'transferencia' }];
+      if (ant > 0) p.pagos = [{ fecha: app.hoy(), monto: ant, metodo: f.metodo || 'transferencia' }];
     }
     Object.assign(p, {
       clienteId: c.id, clienteNombre: c.nombre, canal: f.canal, fechaEntrega: f.fecha, horaEntrega: f.hora || '',
       lineas, envio: Number(f.envio) || 0, notas: (f.notas || '').trim(), eventoId: f.canal === 'Evento' ? (f.eventoId || null) : null,
     });
     const g = await app.base.guardar('pedidos', p);
+    await ponerBorrador(app, llaveBorrador(f), null);
     app.ui.form = null;
     app.render();
     verPedido(app, g.id);
@@ -333,13 +394,23 @@ export const acciones = {
 
   async estatus(app, d) {
     const p = app.base.get('pedidos', d.id);
-    if (d.estatus === 'entregado') await entregarPedido(app.base, p, app.hoy(), app.cfg().rebanadasPorMolde); // lo entregado sale de la vitrina o de lo armado
+    if (!p || p.estatus === d.estatus) return;
+    let regreso = 0;
+    if (p.estatus === 'entregado' || (p.stockDescontado && p.stockSalida && d.estatus !== 'entregado')) regreso = (await quitarEntregado(app.base, p, d.estatus)).regreso; // los bowls vuelven a su lote
+    else if (d.estatus === 'entregado') await entregarPedido(app.base, p, app.hoy(), app.cfg().rebanadasPorMolde); // lo entregado sale de la vitrina o de lo armado
     else await app.base.guardar('pedidos', { ...p, estatus: d.estatus });
-    app.render(); verPedido(app, d.id);
+    app.render();
+    if (app.modalAbierto() || panel(app)) verPedido(app, d.id);
+    if (d.deshacer) return app.toast(`${p.folio}: otra vez ${ESTATUS_ETIQUETA[d.estatus].toLowerCase()}`);
+    const volver = { texto: 'Deshacer', fn: () => acciones.estatus(app, { id: d.id, estatus: p.estatus, deshacer: true }) };
+    if (d.estatus === 'entregado') app.toast(`${p.folio} entregado. Ya se descontó de la vitrina`, 6000, volver);
+    else if (d.estatus === 'cancelado') app.toast(`${p.folio} cancelado${regreso ? '. Sus piezas volvieron a la vitrina' : ''}`, 6000, volver);
+    else if (regreso) app.toast('Sus piezas volvieron a la vitrina');
+    else if (regreso === null) app.toast('Este pedido se entregó antes de la versión 4.6: corrige la vitrina con el conteo', 6000);
   },
   async pago(app, d) {
     const monto = Number(document.getElementById('pMonto').value) || 0;
-    if (monto <= 0) return app.toast('Escribe el monto del pago');
+    if (monto <= 0) return app.errores([['pMonto', 'Escribe el monto del pago']]);
     const p = app.base.get('pedidos', d.id);
     await app.base.guardar('pedidos', { ...p, pagos: [...(p.pagos || []), { fecha: app.hoy(), monto, metodo: document.getElementById('pMetodo').value }] });
     app.render(); verPedido(app, d.id); app.toast('Pago registrado');
@@ -349,6 +420,8 @@ export const acciones = {
     return app.copiar(d.cual === 'recordatorio' ? mensajeRecordatorio(p, rec) : d.cual === 'saldo' ? mensajeSaldo(p) : mensajeConfirmacion(p, rec));
   },
   async eliminar(app, d) {
+    const p = app.base.get('pedidos', d.id);
+    if (!await app.confirmar({ titulo: `¿Eliminar ${p.folio}?`, texto: `Se borra el pedido de ${p.clienteNombre || 'cliente sin nombre'} por ${dinero(totalPedido(p))}, con sus pagos. No se puede deshacer.`, si: 'Eliminar pedido' })) return;
     await app.base.borrar('pedidos', d.id);
     app.cerrarModal(); app.render(); app.toast('Pedido eliminado');
   },
@@ -356,7 +429,7 @@ export const acciones = {
 
 function pintarPromo(app) {
   const b = document.getElementById('fPromoBox');
-  if (b) b.innerHTML = promoHtml(app);
+  if (b) app.pintar(b, promoHtml(app));
   refrescarForm(app);
 }
 

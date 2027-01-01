@@ -35,7 +35,7 @@ export function render(app) {
   const dia = deYmd(hoy).getDay();
   if (dia === 0 || dia >= 5) {
     const prox = sumarDias(lunes, 7), oper = app.sabores().filter(r => r.menu === 'operativo');
-    if (!saboresDeSemana(cfg.semanas || {}, prox, oper).elegida) avisos += `<div class="alert ${dia === 0 ? '' : 'soft'}" data-accion="app.ir" data-vista="produccion" style="cursor:pointer"><div><b>Sabores de la próxima semana:</b> ${dia === 0 ? 'hoy es el último día para elegirlos' : 'elígelos a más tardar el domingo'}. Si no, se repiten los de esta semana.</div></div>`;
+    if (!saboresDeSemana(cfg.semanas || {}, prox, oper).elegida) avisos += `<button type="button" class="alert ${dia === 0 ? '' : 'soft'}" data-accion="app.ir" data-vista="produccion" data-sub="sabores" data-semana="prox"><div><b>Sabores de la próxima semana:</b> ${dia === 0 ? 'hoy es el último día para elegirlos' : 'elígelos a más tardar el domingo'}. Si no, se repiten los de esta semana.</div></button>`;
   }
   const lotes = app.base.lista('lotes').filter(l => l.disponible > 0 && l.tipo !== 'producto');
   for (const l of lotes) {
@@ -57,7 +57,7 @@ export function render(app) {
   let entregas = bloque('Atrasados', atrasados)
     + bloque(`Hoy · ${moldesTxt(r1(deHoy.reduce((s, p) => s + moldesPedido(p), 0)))}`, deHoy)
     + bloque(`Mañana · ${moldesTxt(r1(deManana.reduce((s, p) => s + moldesPedido(p), 0)))}`, deManana);
-  if (!pedidos.length) entregas += `<div class="empty"><div class="big">Sin pedidos todavía</div>Toca el botón + para capturar el primero. Si quieres ver la app con datos, en Ajustes puedes cargar una semana de prueba de 10 o 35 moldes.</div>`;
+  if (!pedidos.length) entregas += `<div class="empty"><div class="big">Sin pedidos todavía</div>Toca Nuevo pedido para capturar el primero. Si quieres ver la app con datos, en Ajustes puedes cargar una semana de prueba de 10 o 35 moldes.</div>`;
   else if (!deHoy.length && !deManana.length && !atrasados.length) entregas += `<div class="empty">Nada que entregar hoy ni mañana.</div>`;
 
   // Próximos 7 días y lotes vivos.
@@ -75,15 +75,17 @@ export function render(app) {
   }
   const hayVitrina = stockVitrina(app.base, hoy).length || pl.dias[0].objetivo;
 
-  return `<h2 class="viewtitle">Hoy</h2>
+  // Con bowls para vender hoy, la vitrina va primero; si no, lo siguiente por producir.
+  const vende = vit > 0;
+  return `<div class="titulo"><h2 class="viewtitle">Hoy</h2><button class="secondary" data-accion="pedidos.nuevo">Nuevo pedido</button></div>
     <div class="cols"><div class="col-a">
-      <div class="o1">${siguienteHtml(app, pl, { verPlan: true })}</div>
-      <div class="o2">${stats}</div>
-      <div class="o3">${alertasHtml(pl, avisos)}</div>
-      <div class="o5">${entregas}${produccion}</div>
+      <div class="${vende ? 'o2' : 'o1'}">${siguienteHtml(app, pl, { verPlan: true })}</div>
+      <div class="o3">${stats}</div>
+      <div class="o4">${alertasHtml(pl, avisos)}</div>
+      <div class="o6">${entregas}${produccion}</div>
     </div><div class="col-b">
-      <div class="o4">${hayVitrina ? vitrinaHtml(app, pl, { completa: false }) : ''}</div>
-      <div class="o6">${despues}</div>
+      <div class="${vende ? 'o1' : 'o5'}">${hayVitrina ? vitrinaHtml(app, pl, { completa: false }) : ''}</div>
+      <div class="o7">${despues}</div>
     </div></div>`;
 }
 
