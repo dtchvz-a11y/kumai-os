@@ -30,7 +30,7 @@ export function render(app) {
   } else if (u.sub === 'gastos') {
     const gs = d.gastos.sort((a, b) => b.fecha.localeCompare(a.fecha));
     h += `<div class="acciones"><button class="primary" data-accion="dinero.gasto" data-id="">Anotar gasto</button></div>`;
-    h += gs.length ? gs.slice(0, 80).map(g => `<div class="recrow" data-accion="dinero.gasto" data-id="${esc(g.id)}"><div class="crece"><b>${esc(g.concepto || g.categoria)}</b><span>${esc(fechaCorta(g.fecha))} · ${esc(g.categoria || '')}${g.proveedor ? ' · ' + esc(g.proveedor) : ''}${g.conFactura ? ' · con factura' : ''}</span></div><div class="der"><span class="num">${dinero(g.monto)}</span></div></div>`).join('')
+    h += gs.length ? gs.slice(0, 80).map(g => `<button type="button" class="recrow" data-accion="dinero.gasto" data-id="${esc(g.id)}"><div class="crece"><b>${esc(g.concepto || g.categoria)}</b><span>${esc(fechaCorta(g.fecha))} · ${esc(g.categoria || '')}${g.proveedor ? ' · ' + esc(g.proveedor) : ''}${g.conFactura ? ' · con factura' : ''}</span></div><div class="der"><span class="num">${dinero(g.monto)}</span></div></button>`).join('')
       : `<div class="empty"><div class="big">Sin gastos</div>Anota aquí insumos, empaque, luz, transporte y eventos. Las compras que registras en Insumos con importe entran solas.</div>`;
   } else if (u.sub === 'cobrar') {
     const pc = an.porCobrar(d.pedidos).sort((a, b) => a.fechaEntrega.localeCompare(b.fechaEntrega));
@@ -49,7 +49,7 @@ export function render(app) {
       <div class="smallnote">Fechas y tabla de RESICO tomadas de Manual_Tramites_KUMAI. El ISR es un estimado sobre lo cobrado; no incluye IVA ni IEPS, que siguen pendientes de definir con contador. El plazo exacto de la factura global también.</div></div>
       <div class="taskday"><h3>Rappi</h3><div class="smallnote" style="margin-top:12px">Anota cada depósito con los datos de la Relación de ventas de Rappi. Así entra al registro fiscal con su venta bruta, comisión y retenciones.</div>
       <div class="acciones"><button class="secondary" data-accion="dinero.deposito" data-id="">Registrar depósito de Rappi</button></div>
-      ${deps.map(c => `<div class="recrow" data-accion="dinero.deposito" data-id="${esc(c.id)}"><div class="crece"><b>Depósito del ${esc(fechaCorta(c.fecha))}</b><span>venta bruta ${dinero(c.ventaBruta)} · comisión y promos ${dinero((c.comision || 0) + (c.promos || 0))} · retenciones ${dinero(c.retenciones || 0)}</span></div><div class="der"><span class="num">${dinero(c.deposito)}</span></div></div>`).join('')}</div>
+      ${deps.map(c => `<button type="button" class="recrow" data-accion="dinero.deposito" data-id="${esc(c.id)}"><div class="crece"><b>Depósito del ${esc(fechaCorta(c.fecha))}</b><span>venta bruta ${dinero(c.ventaBruta)} · comisión y promos ${dinero((c.comision || 0) + (c.promos || 0))} · retenciones ${dinero(c.retenciones || 0)}</span></div><div class="der"><span class="num">${dinero(c.deposito)}</span></div></button>`).join('')}</div>
       <div class="taskday"><h3>Registro fiscal ${anio}</h3><div class="smallnote" style="margin-top:12px">Genera KUMAI_Registro_Fiscal_${anio}.xlsx con tres hojas: Ingresos (${ing.length} renglones), Gastos y Resumen mensual. Es el archivo para tu contador.</div>
       <div class="acciones"><button class="primary" data-accion="dinero.xlsx" data-anio="${anio}">Generar el .xlsx</button></div></div>`;
   }
@@ -86,22 +86,30 @@ export const acciones = {
   cat(app, d) { app.ui.gasto.categoria = d.cat; for (const b of document.querySelectorAll('#gCats .chip')) b.classList.toggle('on', b.dataset.cat === d.cat); },
   async guardarGasto(app) {
     const v = id => document.getElementById(id).value, g = app.ui.gasto, monto = Number(v('gMonto'));
-    if (!(monto > 0)) return app.toast('Escribe el monto');
+    if (!(monto > 0)) return app.errores([['gMonto', 'Escribe el monto']]);
     const nueva = v('gCatNueva').trim(), cfg = app.cfg();
     if (nueva && !categorias(app).includes(nueva)) await app.base.guardar('config', { ...cfg, categoriasGasto: [...categorias(app), nueva] });
     await app.base.guardar('gastos', { ...g, monto, fecha: v('gFecha') || app.hoy(), categoria: nueva || g.categoria || 'Otros', concepto: v('gConcepto').trim(), proveedor: v('gProv').trim(), conFactura: document.getElementById('gFactura').checked, deducible: document.getElementById('gDeducible').checked, comprobante: v('gComp').trim() });
     app.ui.gasto = null; app.cerrarModal(); app.render(); app.toast('Gasto guardado');
   },
-  async borrarGasto(app) { await app.base.borrar('gastos', app.ui.gasto.id); app.cerrarModal(); app.render(); app.toast('Gasto eliminado'); },
+  async borrarGasto(app) {
+    const g = app.base.get('gastos', app.ui.gasto.id);
+    if (!await app.confirmar({ titulo: '¿Eliminar este gasto?', texto: `${g.concepto || g.categoria} · ${dinero(g.monto)}, del ${fechaCorta(g.fecha)}. No se puede deshacer.`, si: 'Eliminar gasto' })) return;
+    await app.base.borrar('gastos', app.ui.gasto.id); app.cerrarModal(); app.render(); app.toast('Gasto eliminado');
+  },
   deposito(app, d) { app.ui.deposito = d.id ? clonar(app.base.get('cortes', d.id)) : {}; app.modal(formDeposito(app)); },
   async guardarDeposito(app) {
     const n = id => Number(document.getElementById(id).value) || 0, c = app.ui.deposito;
-    if (!(n('dBruta') > 0)) return app.toast('Escribe la venta bruta');
+    if (!(n('dBruta') > 0)) return app.errores([['dBruta', 'Escribe la venta bruta']]);
     const deposito = document.getElementById('dDep').value === '' ? Math.round((n('dBruta') - n('dCom') - n('dPromo') - n('dRet')) * 100) / 100 : n('dDep');
     await app.base.guardar('cortes', { ...c, tipo: 'deposito-rappi', puntoVenta: 'Rappi', fecha: document.getElementById('dFecha').value || app.hoy(), ventaBruta: n('dBruta'), comision: n('dCom'), promos: n('dPromo'), retenciones: n('dRet'), deposito });
     app.ui.deposito = null; app.cerrarModal(); app.render(); app.toast('Depósito guardado');
   },
-  async borrarDeposito(app) { await app.base.borrar('cortes', app.ui.deposito.id); app.cerrarModal(); app.render(); app.toast('Depósito eliminado'); },
+  async borrarDeposito(app) {
+    const c = app.base.get('cortes', app.ui.deposito.id);
+    if (!await app.confirmar({ titulo: '¿Eliminar este depósito?', texto: `Rappi · ${dinero(c.deposito)}, del ${fechaCorta(c.fecha)}. Sale también del registro fiscal. No se puede deshacer.`, si: 'Eliminar depósito' })) return;
+    await app.base.borrar('cortes', app.ui.deposito.id); app.cerrarModal(); app.render(); app.toast('Depósito eliminado');
+  },
   async fiscalHecho(app, d) {
     const cfg = app.cfg(), f = { ...(cfg.fiscal || {}) };
     f[d.mes] = { ...(f[d.mes] || {}), [d.clave]: true };

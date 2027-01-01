@@ -25,14 +25,16 @@ export function plan(base, cfg, opciones) { return planificar(entradaMotor(base,
 const vivos = (base, tipo) => base.lista('lotes').filter(l => l.tipo === tipo && l.disponible > 0);
 const porAntiguedad = (a, b) => a.fechaProduccion.localeCompare(b.fechaProduccion) || a.createdAt - b.createdAt;
 
-/** Descuenta `n` de los lotes de un tipo, primero el más viejo que siga vigente. Devuelve lo que no se pudo descontar. */
-async function consumirLotes(base, tipo, n, hoy, filtro = () => true, multiplo = 1) {
+/** Descuenta `n` de los lotes de un tipo, primero el más viejo que siga vigente. Devuelve lo que no se pudo descontar.
+ * `traza` (arreglo) anota de qué lote salió cada pieza, para poder deshacer. */
+async function consumirLotes(base, tipo, n, hoy, filtro = () => true, multiplo = 1, traza = null) {
   const cambios = [];
   for (const l of vivos(base, tipo).filter(l => l.caducidad >= hoy && filtro(l)).sort(porAntiguedad)) {
     if (n <= 0) break;
     const k = Math.floor(Math.min(l.disponible, n) / multiplo) * multiplo; // multiplo 5: solo piezas enteras (molde o pastel)
     if (!k) continue;
     cambios.push({ ...l, disponible: l.disponible - k }); n -= k;
+    if (traza) traza.push({ lote: l.id, k });
   }
   if (cambios.length) await base.guardarVarios('lotes', cambios);
   return n;
@@ -111,27 +113,54 @@ export async function armar(base, cfg, hoy, moldes) {
 
 // ---------- vitrina y ventas de mostrador ----------
 /** Saca bowls de la vitrina: primero los que vencen antes. Prefiere los vendibles hoy. */
-export async function sacarDeVitrina(base, recetaId, n, hoy) {
-  let falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl') && l.fechaProduccion < hoy);
-  if (falta) falta = await consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl'));
+export async function sacarDeVitrina(base, recetaId, n, hoy, traza = null) {
+  let falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl') && l.fechaProduccion < hoy, 1, traza);
+  if (falta) falta = await consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && loteSirve(l, 'bowl'), 1, traza);
   return falta;
 }
 /** Saca moldes o pasteles enteros (n en porciones). Un molde también puede salir de un lote de antes de la 4.5, sin formato. */
-async function sacarEnteros(base, recetaId, formato, n, hoy, porMolde) {
-  const falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && l.formato === formato, porMolde);
-  return falta && formato === 'molde' ? consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && !l.formato, porMolde) : falta;
+async function sacarEnteros(base, recetaId, formato, n, hoy, porMolde, traza = null) {
+  const falta = await consumirLotes(base, 'producto', n, hoy, l => l.recetaId === recetaId && l.formato === formato, porMolde, traza);
+  return falta && formato === 'molde' ? consumirLotes(base, 'producto', falta, hoy, l => l.recetaId === recetaId && !l.formato, porMolde, traza) : falta;
+}
+
+/** Suma al corte y anota en la traza lo que cambió, para poder restarlo después. */
+async function sumarAlCorte(base, nuevo, delta, extra, traza) {
+  const previo = base.get('cortes', nuevo.id), c = previo && !previo.deleted ? previo : nuevo;
+  const suma = Object.fromEntries(Object.entries(delta).map(([k, v]) => [k, Math.round(((c[k] || 0) + v) * 100) / 100]));
+  if (traza) traza.push({ corte: nuevo.id, delta, nuevo: c === nuevo });
+  return base.guardar('cortes', { ...c, ...suma, ...extra, deleted: false });
+}
+/** Deshace una venta: regresa cada pieza a su lote y resta del corte. Suma y resta, no restaura: respeta lo vendido después. */
+export async function deshacerVenta(base, traza) {
+  await regresarALotes(base, traza.filter(t => t.lote));
+  const piezas = traza.reduce((s, t) => s + (t.k || 0), 0);
+  for (const t of traza.filter(x => x.corte)) {
+    const c = base.get('cortes', t.corte);
+    if (!c || c.deleted) continue;
+    const resta = Object.fromEntries(Object.entries(t.delta).map(([k, v]) => [k, Math.round(((c[k] || 0) - v) * 100) / 100]));
+    const sobran = c.sobrantes === undefined ? {} : { sobrantes: c.sobrantes + piezas };
+    await base.guardar('cortes', { ...c, ...resta, ...sobran, deleted: !!t.nuevo && resta.vendidas <= 0 });
+  }
+}
+async function regresarALotes(base, salidas) {
+  const porLote = new Map();
+  for (const s of salidas) porLote.set(s.lote, (porLote.get(s.lote) || 0) + s.k);
+  const lotes = [...porLote].map(([id, k]) => [base.get('lotes', id), k]).filter(([l]) => l && !l.deleted).map(([l, k]) => ({ ...l, disponible: l.disponible + k }));
+  if (lotes.length) await base.guardarVarios('lotes', lotes);
+  return lotes.length;
 }
 
 /** Venta de mostrador: descuenta vitrina y la suma al corte del día (un corte por fecha, sabor y equipo). */
 /** `lista`: precio normal cuando se vende a precio promo; la diferencia queda anotada en el corte. */
-export async function venderMostrador(base, recetaId, n, precio, hoy, punto = 'Mostrador', { lista = null } = {}) {
+export async function venderMostrador(base, recetaId, n, precio, hoy, punto = 'Mostrador', { lista = null, traza = null } = {}) {
   const antes = stockVitrina(base, hoy).find(x => x.recetaId === recetaId);
   const habia = antes ? antes.hoy + antes.manana : 0;
-  await sacarDeVitrina(base, recetaId, n, hoy);
+  await sacarDeVitrina(base, recetaId, n, hoy, traza);
   const id = `corte-${hoy}-${recetaId}-${punto === 'Mostrador' ? '' : slug(punto) + '-'}${base.deviceId.slice(0, 8)}`;
-  const c = base.get('cortes', id) || { id, fecha: hoy, puntoVenta: punto, recetaId, disponibles: habia, vendidas: 0, sobrantes: habia, ingreso: 0 };
-  const promo = lista && lista > precio ? { promoVendidas: (c.promoVendidas || 0) + n, promoDescuento: (c.promoDescuento || 0) + n * (lista - precio) } : {};
-  return base.guardar('cortes', { ...c, ...promo, deleted: false, vendidas: c.vendidas + n, sobrantes: Math.max(0, habia - n), ingreso: c.ingreso + n * precio });
+  const promo = lista && lista > precio ? { promoVendidas: n, promoDescuento: n * (lista - precio) } : {};
+  return sumarAlCorte(base, { id, fecha: hoy, puntoVenta: punto, recetaId, disponibles: habia, vendidas: 0, sobrantes: habia, ingreso: 0 },
+    { vendidas: n, ingreso: n * precio, ...promo }, { sobrantes: Math.max(0, habia - n) }, traza);
 }
 
 /**
@@ -139,12 +168,12 @@ export async function venderMostrador(base, recetaId, n, precio, hoy, punto = 'M
  * El combo lleva un bowl: sale de la vitrina y se anota en el corte de su sabor a su precio de lista;
  * al combo le queda el resto, para que la venta por sabor y el sell-through sigan cuadrando.
  */
-export async function venderOtro(base, producto, n, precio, hoy, punto = 'Mostrador', { recetaId = null, precioRebanada = 0 } = {}) {
+export async function venderOtro(base, producto, n, precio, hoy, punto = 'Mostrador', { recetaId = null, precioRebanada = 0, traza = null } = {}) {
   let ingreso = n * precio;
-  if (producto.conRebanada && recetaId) { await venderMostrador(base, recetaId, n, precioRebanada, hoy, punto); ingreso -= n * precioRebanada; }
+  if (producto.conRebanada && recetaId) { await venderMostrador(base, recetaId, n, precioRebanada, hoy, punto, { traza }); ingreso -= n * precioRebanada; }
   const id = `corte-${hoy}-${producto.id}-${punto === 'Mostrador' ? '' : slug(punto) + '-'}${base.deviceId.slice(0, 8)}`;
-  const c = base.get('cortes', id) || { id, fecha: hoy, puntoVenta: punto, productoId: producto.id, recetaId: null, vendidas: 0, ingreso: 0, costo: 0 };
-  return base.guardar('cortes', { ...c, deleted: false, vendidas: c.vendidas + n, ingreso: c.ingreso + ingreso, costo: Math.round(((c.costo || 0) + n * (producto.costo || 0)) * 100) / 100 });
+  return sumarAlCorte(base, { id, fecha: hoy, puntoVenta: punto, productoId: producto.id, recetaId: null, vendidas: 0, ingreso: 0, costo: 0 },
+    { vendidas: n, ingreso, costo: n * (producto.costo || 0) }, {}, traza);
 }
 
 /**
@@ -179,15 +208,23 @@ export async function corregirVitrina(base, recetaId, total, hoy) {
 
 /** Al entregar un pedido, sus bowls salen de la vitrina y sus moldes o pasteles, de los armados (una sola vez). */
 export async function entregarPedido(base, pedido, hoy, porMolde = 5) {
-  if (pedido.stockDescontado) return pedido;
-  const porSabor = new Map();
+  if (pedido.stockDescontado) return pedido.estatus === 'entregado' ? pedido : base.guardar('pedidos', { ...pedido, estatus: 'entregado' });
+  const porSabor = new Map(), traza = [];
   for (const l of pedido.lineas) { const k = l.recetaId + '|' + formatoDe(l.presentacion); porSabor.set(k, (porSabor.get(k) || 0) + l.cantidad); }
   for (const [clave, n] of porSabor) {
     const [recetaId, formato] = clave.split('|');
-    if (formato === 'bowl') await sacarDeVitrina(base, recetaId, n, hoy);
-    else await sacarEnteros(base, recetaId, formato, n * porMolde, hoy, porMolde);
+    if (formato === 'bowl') await sacarDeVitrina(base, recetaId, n, hoy, traza);
+    else await sacarEnteros(base, recetaId, formato, n * porMolde, hoy, porMolde, traza);
   }
-  return base.guardar('pedidos', { ...base.get('pedidos', pedido.id), estatus: 'entregado', stockDescontado: true });
+  return base.guardar('pedidos', { ...base.get('pedidos', pedido.id), estatus: 'entregado', stockDescontado: true, stockSalida: traza });
+}
+/** Quita el "Entregado": cada pieza vuelve al lote del que salió. Los entregados antes de la 4.6 no guardaron su salida: `regreso` es null. */
+export async function quitarEntregado(base, pedido, estatus) {
+  if (!pedido.stockDescontado) return { pedido: await base.guardar('pedidos', { ...pedido, estatus }), regreso: 0 };
+  if (!pedido.stockSalida) return { pedido: await base.guardar('pedidos', { ...pedido, estatus }), regreso: null };
+  await regresarALotes(base, pedido.stockSalida);
+  const g = await base.guardar('pedidos', { ...pedido, estatus, stockDescontado: false, stockSalida: null });
+  return { pedido: g, regreso: pedido.stockSalida.reduce((s, x) => s + x.k, 0) };
 }
 
 // ---------- inventario y compras ----------

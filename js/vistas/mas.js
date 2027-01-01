@@ -1,5 +1,5 @@
 // KUMAI OS · Más: Insumos, Dinero, Ruleta, Recetario, Simulador y Ajustes (la barra queda en 5 pestañas)
-const fila = (vista, titulo, desc) => `<div class="recrow" data-accion="app.ir" data-vista="${vista}"><div class="crece"><b>${titulo}</b><span>${desc}</span></div><div class="der"><span class="num">›</span></div></div>`;
+const fila = (vista, titulo, desc) => `<button type="button" class="recrow" data-accion="app.ir" data-vista="${vista}"><div class="crece"><b>${titulo}</b><span>${desc}</span></div><div class="der"><span class="num">›</span></div></button>`;
 export function render(app) {
   const cfg = app.cfg();
   return `<h2 class="viewtitle">Más</h2>

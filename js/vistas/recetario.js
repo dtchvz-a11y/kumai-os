@@ -33,9 +33,9 @@ export function render(app) {
 function filaSabor(app, r) {
   const c = costoReceta(r, app.ctx()), p = precios(app, r), bowl = costoFormatos(r, app.ctx()).bowl;
   const m = margen(p.rebanada, bowl).pct;
-  return `<div class="recrow" data-accion="recetario.ver" data-id="${esc(r.id)}"><span class="nro">${r.num}</span>
+  return `<button type="button" class="recrow" data-accion="recetario.ver" data-id="${esc(r.id)}"><span class="nro">${r.num}</span>
     <div class="crece"><b>${esc(r.nombre)}</b><span>${esc(r.categoria || '')}${p.rebanada >= (app.cfg().precios || {}).premium ? ' · Premium' : ''}${r.validacion ? ' · en validación' : ''}${r.archivada ? ' · archivada' : ''}</span></div>
-    <div class="der"><span class="num">${dinero(c.molde)}</span><small>${m}% · ${dinero(Math.round(bowl))}/bowl</small></div></div>`;
+    <div class="der"><span class="num">${dinero(c.molde)}</span><small>${m}% · ${dinero(Math.round(bowl))}/bowl</small></div></button>`;
 }
 
 function saboresHtml(app) {
@@ -50,7 +50,7 @@ function saboresHtml(app) {
   if (otros.length) h += `<div class="taskday"><h3>Otras líneas · en prueba</h3>${otros.map(p => {
     const pr = p.precios.Mostrador ?? Object.values(p.precios)[0] ?? 0, m = pr ? Math.round((pr - (p.costo || 0)) / pr * 100) : 0;
     return `<div class="recrow"><div class="crece"><b>${esc(p.nombre)}</b><span>${esc(p.presentacion || '')}${p.precios.Rappi ? ` · Rappi ${dinero(p.precios.Rappi)}` : ''}${p.conRebanada ? ' · + 1 bowl' : ''}</span></div>
-      <div class="der"><input type="number" inputmode="decimal" min="0" value="${pr}" style="width:84px;padding:8px;text-align:right" data-entrada="recetario.precioOtro" data-id="${esc(p.id)}" aria-label="Precio de ${esc(p.nombre)}"><small>costo ${dinero(p.costo || 0)}${p.conRebanada ? ' + bowl' : ` · ${m}%`}</small></div></div>`;
+      <div class="der"><input type="number" inputmode="decimal" min="0" value="${pr}" style="width:84px;min-height:44px;padding:8px;text-align:right" data-entrada="recetario.precioOtro" data-id="${esc(p.id)}" aria-label="Precio de ${esc(p.nombre)}"><small>costo ${dinero(p.costo || 0)}${p.conRebanada ? ' + bowl' : ` · ${m}%`}</small></div></div>`;
   }).join('')}<div class="mini">Costos de las fichas de MVP, con buffer y empaque. Cambia el precio aquí; aplica a mostrador, eventos y WhatsApp.</div></div>`;
   h += `<div class="mini">Costo por molde con ingredientes, sin buffer, igual que en Recetario_KUMAI v${esc(app.cfg().recetarioVersion || '—')}. El margen y el costo por bowl ya traen buffer y empaque.</div>
     <div class="acciones"><button class="secondary" data-accion="recetario.nueva">Nueva receta</button>
@@ -70,8 +70,8 @@ function insumosHtml(app) {
   for (const i of ins) {
     if (i.grupo !== g) { if (g !== null) h += '</div>'; g = i.grupo; h += `<div class="taskday"><h3>${grupos[g] || 'Otros'}</h3>`; }
     const p = i.presentacion || { cantidad: 1 };
-    h += `<div class="recrow" data-accion="recetario.insumo" data-id="${esc(i.id)}"><div class="crece"><b>${esc(i.nombre)}</b><span>${esc(textoPresentacion(i))}${i.proveedor ? ' · ' + esc(i.proveedor) : ''}</span></div>
-      <div class="der"><span class="num">${dinero(n2(i.costoUnitario * p.cantidad))}</span></div></div>`;
+    h += `<button type="button" class="recrow" data-accion="recetario.insumo" data-id="${esc(i.id)}"><div class="crece"><b>${esc(i.nombre)}</b><span>${esc(textoPresentacion(i))}${i.proveedor ? ' · ' + esc(i.proveedor) : ''}</span></div>
+      <div class="der"><span class="num">${dinero(n2(i.costoUnitario * p.cantidad))}</span></div></button>`;
   }
   if (g !== null) h += '</div>';
   return h + `<div class="mini">Al cambiar un costo aquí se recalculan al instante todas las recetas que usan ese insumo. Concentrados, baños y toppings se editan dentro de cada sabor. Existencias y compras llegan en la Fase 2.</div>

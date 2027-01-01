@@ -7,6 +7,7 @@ import { letraLibre, VERSION_APP } from './modelo.js';
 import { ALZA, CONFIG_INICIAL, construirSemilla, sembrar } from './semilla.js';
 import { esc, ymd, fechaLarga } from './util.js';
 import { migrar } from './migraciones.js';
+import { pintar, marcarErrores, confirmar, Historial } from './pantalla.js';
 import * as hoy from './vistas/hoy.js';
 import * as pedidos from './vistas/pedidos.js';
 import * as recetario from './vistas/recetario.js';
@@ -50,14 +51,20 @@ export const app = {
   plan(dias = 14) { return this._plan[dias] || (this._plan[dias] = planificar(this.motorEntrada(dias))); },
 
   // ---------- pantalla ----------
-  ir(vista) { this.vista = vista; this.render(); window.scrollTo({ top: 0, behavior: 'instant' }); },
+  ir(vista) {
+    if (this.modalAbierto()) this.ocultarModal();
+    this.historial.ir(vista); this.vista = vista; this.render(); window.scrollTo({ top: 0, behavior: 'instant' });
+  },
   render() {
     this._ctx = null; this._plan = {}; this._renderPendiente = false;
     const listo = !!this.base.meta.cargaInicial;
-    $('tabbar').hidden = !listo; $('fab').hidden = !listo || !['hoy', 'pedidos'].includes(this.vista);
+    $('tabbar').hidden = !listo; $('fab').hidden = !listo || this.vista !== 'pedidos';
     $('fechaHoy').textContent = fechaLarga(this.hoy());
-    $('view').innerHTML = listo ? VISTAS[this.vista].render(this) : carga.render(this);
-    for (const b of $('tabbar').querySelectorAll('button')) b.classList.toggle('active', b.dataset.vista === (['recetario', 'ajustes', 'simulador', 'inventario', 'dinero', 'ruleta'].includes(this.vista) ? 'mas' : this.vista));
+    pintar($('view'), listo ? VISTAS[this.vista].render(this) : carga.render(this));
+    for (const b of $('tabbar').querySelectorAll('button')) {
+      const aqui = b.dataset.vista === (['recetario', 'ajustes', 'simulador', 'inventario', 'dinero', 'ruleta'].includes(this.vista) ? 'mas' : this.vista);
+      b.classList.toggle('active', aqui); if (aqui) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
   },
   /** Si estás escribiendo en un campo, no se repinta hasta que sueltes el campo. */
   renderSuave() {
@@ -71,11 +78,44 @@ export const app = {
     try { if (t === 'auto') localStorage.removeItem('kumai-tema'); else localStorage.setItem('kumai-tema', t); } catch (e) { /* sin almacenamiento: dura esta sesión */ }
     if (t === 'auto') delete document.documentElement.dataset.tema; else document.documentElement.dataset.tema = t;
   },
-  modal(html) { $('modalBody').innerHTML = html; $('modalBg').classList.add('open'); $('modalBody').scrollTop = 0; },
-  cerrarModal() { $('modalBg').classList.remove('open'); $('modalBody').innerHTML = ''; },
-  toast(msg, ms = 2600) {
-    const t = $('toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(this._toast); this._toast = setTimeout(() => t.classList.remove('show'), ms);
+  /** PC: los pedidos se ven en dos columnas, lista y detalle. */
+  ancha() { return matchMedia('(min-width:1000px)').matches; },
+  modalAbierto() { return $('modalBg').classList.contains('open'); },
+  modal(html, { mismo = false } = {}) {
+    const abierto = this.modalAbierto(), c = $('modalBody'), y = c.scrollTop;
+    if (!abierto) this._abrio = document.activeElement;
+    pintar(c, html);
+    const t = c.querySelector('h3'); if (t) t.id = 'modalTitulo';
+    $('modalBg').classList.add('open'); $('app').inert = true; // lo de atrás no recibe toques ni teclado
+    c.scrollTop = mismo ? y : 0;
+    if (!mismo) this._sucio = false;
+    if (!c.contains(document.activeElement)) c.focus({ preventScroll: true });
+    this.historial.abrirModal();
+  },
+  /** Cierra la ventana sin tocar el historial. Un pedido a medias se guarda como borrador. */
+  ocultarModal() {
+    if (!this.modalAbierto()) return;
+    pedidos.alCerrar(this);
+    $('modalBg').classList.remove('open'); $('modalBody').innerHTML = ''; $('app').inert = false; this._sucio = false;
+    const a = this._abrio; this._abrio = null;
+    if (a && a.isConnected) a.focus({ preventScroll: true }); else $('view').focus({ preventScroll: true });
+  },
+  cerrarModal() { if (this.modalAbierto()) { this.ocultarModal(); this.historial.cerrarModal(); } },
+  /** Cerrar tocando fuera o con Escape: si escribiste algo que no se guarda como borrador, pregunta. */
+  async salirDeModal() {
+    if (this._sucio && !this.ui.form && !await confirmar({ titulo: '¿Descartar lo que escribiste?', texto: 'Todavía no está guardado.', si: 'Descartar', no: 'Seguir aquí' })) return;
+    this.cerrarModal();
+  },
+  confirmar, errores: marcarErrores, pintar,
+  /** Aviso breve. Con `accion` ({ texto, fn }) lleva un botón, como Deshacer. */
+  toast(msg, ms = 2600, accion = null) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show'); t.classList.toggle('con-accion', !!accion);
+    if (accion) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = accion.texto;
+      b.addEventListener('click', () => { t.classList.remove('show'); t.textContent = ''; Promise.resolve(accion.fn()).catch(err => this.error(err)); }, { once: true });
+      t.append(b);
+    }
+    clearTimeout(this._toast); this._toast = setTimeout(() => { t.classList.remove('show', 'con-accion'); if (accion) t.textContent = ''; }, ms);
   },
   error(err) { console.error(err); this.toast('Algo falló: ' + (err && err.message ? err.message : err), 5000); },
   descargar(nombre, texto, tipo = 'application/json') {
@@ -154,7 +194,7 @@ export const app = {
 
 // ---------- acciones generales ----------
 const acciones = {
-  ir: (a, d) => a.ir(d.vista),
+  ir: (a, d) => { if (d.sub && d.vista === 'produccion') produccion.abrirEn(a, d.sub, d.semana); a.ir(d.vista); },
   sync: a => (a.sync.transporte ? a.sincronizar(true) : (a.base.meta.cargaInicial ? (a.ir('ajustes'), a.toast('Configura la sincronización aquí')) : null)),
   cerrarModal: a => a.cerrarModal(),
 };
@@ -177,6 +217,8 @@ async function arrancar() {
     console.warn('IndexedDB no disponible:', err); sinDisco = true;
     app.base = await new Base(crearAlmacenMemoria()).iniciar();
   }
+  const antes = history.state && history.state.vista; if (VISTAS[antes]) app.vista = antes; // tras actualizarse, la app vuelve a donde estabas
+  app.historial = new Historial(app, { atrasEnJuego: ruleta.pedirPin });
   app.sync = new Sync(app.base, null);
   app.configurarSync();
   let temporizador = null;
@@ -191,8 +233,11 @@ async function arrancar() {
   document.addEventListener('input', ev => despachar('entradas', ev));
   document.addEventListener('change', ev => { if (ev.target.matches('[type=file]')) despachar('entradas', ev); });
   document.addEventListener('focusout', () => { if (app._renderPendiente) setTimeout(() => app.renderSuave(), 0); });
-  $('modalBg').addEventListener('click', ev => { if (ev.target === $('modalBg')) app.cerrarModal(); });
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') app.cerrarModal(); });
+  $('modalBg').addEventListener('click', ev => { if (ev.target === $('modalBg')) app.salirDeModal(); });
+  $('modalBody').addEventListener('input', () => { app._sucio = true; });
+  matchMedia('(min-width:1000px)').addEventListener('change', () => { if (app.vista === 'pedidos') app.renderSuave(); });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('confirma').open && app.modalAbierto()) app.salirDeModal(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pedidos.guardarBorrador(app); });
   window.addEventListener('online', () => app.sincronizar());
   window.addEventListener('offline', () => app.pintarSync());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { app.revisarDia().catch(err => app.error(err)); app.sincronizar(); app.renderSuave(); } });

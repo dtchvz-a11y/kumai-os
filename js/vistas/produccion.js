@@ -18,7 +18,9 @@ export function puntoDeHoy(app) {
   return deYmd(hoy).getDay() === 0 ? 'Andador Raíces Hidrocálidas' : 'Mostrador';
 }
 
-const estado = app => app.ui.prod || (app.ui.prod = { semana: 'esta' });
+const estado = app => app.ui.prod || (app.ui.prod = { sub: 'hoy', semana: 'esta' });
+/** Abre Producción en una de sus pestañas (desde Hoy). */
+export function abrirEn(app, sub, semana) { Object.assign(estado(app), { sub }, semana ? { semana } : {}); }
 const discosPorTanda = app => ((app.cfg().formatos || {}).bowl || FORMATOS_INICIAL.bowl).discosPorTanda;
 const h1 = min => horas(min) + ' h';
 const TIPO = { crema: 'Batch de crema base', horneado: 'Hornear soletas', armado: 'Armar', lavado: 'Lavado del horneado' };
@@ -56,7 +58,7 @@ export function textoTarea(app, t) {
 export function filaTarea(app, t) {
   const sub = t.tipo === 'armado' ? `${h1(t.trabajoMin)} de armado + ${h1(t.lavadoMin)} de lavado` : t.tipo === 'crema' ? '1 h de batido + 1 h de lavado' : h1(t.duracionMin);
   if (t.tipo === 'lavado') return `<div class="checkrow pasivo"><div class="box"></div><div class="checkbody"><div><span class="clock-inline">${t.inicio}</span>${esc(textoTarea(app, t))}</div><div class="mini">${sub}</div></div></div>`;
-  return `<div class="checkrow" data-accion="produccion.tarea" data-id="${esc(t.id)}"><div class="box"></div><div class="checkbody"><div><span class="clock-inline">${t.inicio}</span>${esc(textoTarea(app, t))}</div><div class="mini">${sub}</div></div></div>`;
+  return `<button type="button" class="checkrow" data-accion="produccion.tarea" data-id="${esc(t.id)}"><div class="box"></div><div class="checkbody"><div><span class="clock-inline">${t.inicio}</span>${esc(textoTarea(app, t))}</div><div class="mini">${sub}</div></div></button>`;
 }
 /** Avisos del motor. Si hay más de uno se juntan en un renglón que se abre, para no empujar la vitrina fuera de la pantalla. */
 export function alertasHtml(pl, extra = '') {
@@ -82,7 +84,7 @@ export function siguienteHtml(app, pl, { verPlan = false } = {}) {
   const sub = t.tipo === 'armado' ? `${h1(t.trabajoMin)} de armado + ${h1(t.lavadoMin)} de lavado` : t.tipo === 'crema' ? '1 h de batido + 1 h de lavado' : h1(t.duracionMin);
   return `<section class="siguiente"><div class="cuando">Lo siguiente · ${t.fecha === hoy ? '' : esc(fechaHumana(t.fecha, hoy)) + ', '}${t.inicio}</div>
     <div class="que">${esc(textoTarea(app, t))}</div><div class="sub">${esc(sub)}</div>
-    <div class="acciones h"><button class="primary" data-accion="produccion.tarea" data-id="${esc(t.id)}">Marcar hecha</button>${verPlan ? '<button class="secondary" style="flex:0 0 auto" data-accion="app.ir" data-vista="produccion">Ver plan</button>' : ''}</div></section>`;
+    <div class="acciones h"><button class="primary" data-accion="produccion.tarea" data-id="${esc(t.id)}">Marcar hecha</button>${verPlan ? '<button class="secondary" style="flex:0 0 auto" data-accion="app.ir" data-vista="produccion" data-sub="plan">Ver plan</button>' : ''}</div></section>`;
 }
 
 /** Moldes completos y pasteles armados: no se venden con "Vender 1", salen al entregar su pedido. */
@@ -97,7 +99,7 @@ function enterosHtml(app) {
 export function vitrinaHtml(app, pl, { completa = true } = {}) {
   const hoy = app.hoy(), vit = op.stockVitrina(app.base, hoy), total = vit.reduce((t, x) => t + x.hoy, 0), obj = pl.dias[0].objetivo, pv = puntoDeHoy(app);
   return `<div class="taskday"><h3>Vitrina · ${nBowls(total)}${obj ? ` · mínimo de hoy ${obj}` : ''}</h3>
-    <label for="pvSel" style="margin-top:4px">Hoy vendo en</label><select id="pvSel" data-entrada="produccion.punto" style="margin-bottom:6px">${puntos(app).map(x => `<option ${x === pv ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    <div class="punto"><label for="pvSel">Hoy vendo en</label><select id="pvSel" data-entrada="produccion.punto">${puntos(app).map(x => `<option ${x === pv ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
     ${vit.length ? vit.map(x => `<div class="saborrow"><div class="crece"><b>${esc(x.receta.nombre)}</b><span class="${x.vence === hoy ? 'urge' : ''}">${nBowls(x.hoy)}${x.vence ? ` · ${x.vence === hoy ? 'último día' : 'hasta ' + fechaCorta(x.vence)}` : ''}${x.manana ? ` · ${x.manana} salen mañana` : ''}</span></div>
       <button class="secondary" ${x.hoy + x.manana ? '' : 'disabled'} data-accion="produccion.vender" data-id="${esc(x.recetaId)}">Vender 1</button>${promoDe(app, x.recetaId) ? `<button class="secondary promo" ${x.hoy + x.manana ? '' : 'disabled'} data-accion="produccion.venderPromo" data-id="${esc(x.recetaId)}" aria-label="Vender 1 de ${esc(x.receta.nombre)} a precio promo">A ${dinero(promoDe(app, x.recetaId))}</button>` : ''}</div>`).join('') : '<div class="mini" style="padding:12px 2px">Sin bowls registrados. Al marcar un armado como hecho aparecen aquí.</div>'}
     ${enterosHtml(app)}
@@ -145,16 +147,19 @@ export function render(app) {
     return `<div class="insumorow"><span>${l.tipo === 'crema' ? `Crema base · día ${dia} de ${P.cremaVidaDias}${dia >= 3 && q >= 0 ? ' · re-batir' : ''}` : `Soletas del ${esc(fechaCorta(l.fechaProduccion))}`}${q < 0 ? ' · <b>caducó</b>' : q <= 1 ? ` · ${q === 0 ? 'último día' : 'vence mañana'}` : ''}</span><span class="folio">${l.disponible} ${l.tipo === 'crema' ? (l.disponible === 1 ? 'bote' : 'botes') : 'pzas'}</span></div>`;
   }).join('') : '<div class="mini" style="padding:8px 2px 10px">Sin lotes registrados.</div>') + '</div>';
 
-  return `<h2 class="viewtitle">Producción</h2>
-    <div class="cols"><div class="col-a">
-      <div class="o1">${stats}<div class="mini" style="margin:-4px 2px 12px">Esta semana: horneado ${h1(s.horneadoMin)} · crema ${h1(s.cremaMin)} · armado ${h1(s.armadoMin)} · lavado ${h1(s.lavadoMin)}.</div></div>
-      <div class="o2">${siguienteHtml(app, pl)}${alertasHtml(pl)}</div>
-      <div class="o5">${sabores}</div>
-      <div class="o6">${plan}</div>
+  const deHoy = pl.tareas.filter(t => t.fecha === hoy);
+  const cab = `<h2 class="viewtitle">Producción</h2>
+    <div class="seg">${[['hoy', 'Hoy'], ['plan', 'Plan'], ['sabores', 'Sabores']].map(([k, t]) => `<button class="${u.sub === k ? 'on' : ''}" data-accion="produccion.sub" data-sub="${k}">${t}</button>`).join('')}</div>`;
+  if (u.sub === 'sabores') return cab + sabores;
+  if (u.sub === 'plan') return cab + `<div class="cols"><div class="col-a"><div class="o1">${stats}<div class="mini" style="margin:-4px 2px 12px">Esta semana: horneado ${h1(s.horneadoMin)} · crema ${h1(s.cremaMin)} · armado ${h1(s.armadoMin)} · lavado ${h1(s.lavadoMin)}.</div>${alertasHtml(pl)}</div></div>
+      <div class="col-b"><div class="o2">${plan}</div></div></div>`;
+  return cab + `<div class="cols"><div class="col-a">
+      <div class="o1">${siguienteHtml(app, pl)}${alertasHtml(pl)}</div>
+      <div class="o4">${deHoy.length ? `<div class="taskday"><h3>Tareas de hoy · ${h1(pl.dias[0].usadoMin)}</h3>${deHoy.map(t => filaTarea(app, t)).join('')}</div>` : ''}</div>
     </div><div class="col-b">
-      <div class="o3">${vitrinaHtml(app, pl)}</div>
-      <div class="o4">${otrosHtml(app)}</div>
-      <div class="o7">${lotesH}<div class="mini" style="margin:2px 2px 14px">El plan se recalcula solo con los pedidos, la vitrina y los lotes reales. Supone que cada día se vende el ${P.mostrador.ventaEsperadaPct}% del mínimo de mostrador (se cambia en Ajustes).</div></div>
+      <div class="o2">${vitrinaHtml(app, pl)}</div>
+      <div class="o3">${otrosHtml(app)}</div>
+      <div class="o5">${lotesH}<div class="mini" style="margin:2px 2px 14px">El plan se recalcula solo con los pedidos, la vitrina y los lotes reales. Supone que cada día se vende el ${P.mostrador.ventaEsperadaPct}% del mínimo de mostrador (se cambia en Ajustes).</div></div>
     </div></div>`;
 }
 
@@ -180,7 +185,15 @@ function modalTarea(app, t) {
     <div class="modal-actions"><button class="secondary" data-accion="app.cerrarModal">Cancelar</button><button class="primary" data-accion="produccion.hecha">Marcar como hecha</button></div>`);
 }
 
+const nombreSabor = (app, id) => (app.base.get('recetas', id) || {}).nombre || 'bowl';
+/** Toda venta rápida dice qué se vendió y a cuánto, y se puede deshacer por 6 segundos. */
+function avisarVenta(app, texto, traza) {
+  app.render();
+  app.toast(texto, 6000, { texto: 'Deshacer', fn: async () => { await op.deshacerVenta(app.base, traza); app.render(); app.toast('Venta deshecha'); } });
+}
+
 export const acciones = {
+  sub: (app, d) => { estado(app).sub = d.sub; app.render(); },
   semana: (app, d) => { estado(app).semana = d.semana; app.render(); },
   async sabor(app, d) {
     const cfg = app.cfg(), oper = app.sabores().filter(r => r.menu === 'operativo');
@@ -205,21 +218,24 @@ export const acciones = {
     app.toast(avisos[0] || 'Hecho. Plan recalculado.', avisos.length ? 6000 : 2600);
   },
   async vender(app, d) {
-    await op.venderMostrador(app.base, d.id, 1, precioMostrador(app, d.id), app.hoy(), puntoDeHoy(app));
-    app.render(); app.toast('Venta registrada');
+    const traza = [], precio = precioMostrador(app, d.id);
+    await op.venderMostrador(app.base, d.id, 1, precio, app.hoy(), puntoDeHoy(app), { traza });
+    avisarVenta(app, `1 ${nombreSabor(app, d.id)} · ${dinero(precio)}`, traza);
   },
   async venderPromo(app, d) {
     const lista = precioMostrador(app, d.id), promo = promoDe(app, d.id);
     if (!promo) return app.toast('Ese sabor no tiene precio promo');
-    await op.venderMostrador(app.base, d.id, 1, promo, app.hoy(), puntoDeHoy(app), { lista });
-    app.render(); app.toast(`Venta a precio promo: ${dinero(promo)}`);
+    const traza = [];
+    await op.venderMostrador(app.base, d.id, 1, promo, app.hoy(), puntoDeHoy(app), { lista, traza });
+    avisarVenta(app, `1 ${nombreSabor(app, d.id)} · ${dinero(promo)} promo`, traza);
   },
   async venderOtro(app, d) {
     const p = app.base.get('productos', d.id);
     if (!p) return;
     if (!p.conRebanada) {
-      await op.venderOtro(app.base, p, 1, precioOtro(p), app.hoy(), puntoDeHoy(app));
-      app.render(); return app.toast(`${p.nombre}: vendido`);
+      const traza = [];
+      await op.venderOtro(app.base, p, 1, precioOtro(p), app.hoy(), puntoDeHoy(app), { traza });
+      return avisarVenta(app, `1 ${p.nombre} · ${dinero(precioOtro(p))}`, traza);
     }
     const vit = op.stockVitrina(app.base, app.hoy()).filter(x => x.hoy + x.manana > 0);
     if (!vit.length) return app.toast('El combo lleva un bowl y la vitrina está vacía');
@@ -228,9 +244,9 @@ export const acciones = {
       <div class="modal-actions"><button class="secondary" data-accion="app.cerrarModal">Cancelar</button></div>`);
   },
   async venderCombo(app, d) {
-    const p = app.base.get('productos', d.id);
-    await op.venderOtro(app.base, p, 1, precioOtro(p), app.hoy(), puntoDeHoy(app), { recetaId: d.receta, precioRebanada: precioMostrador(app, d.receta) });
-    app.cerrarModal(); app.render(); app.toast('Combo vendido');
+    const p = app.base.get('productos', d.id), traza = [];
+    await op.venderOtro(app.base, p, 1, precioOtro(p), app.hoy(), puntoDeHoy(app), { recetaId: d.receta, precioRebanada: precioMostrador(app, d.receta), traza });
+    app.cerrarModal(); avisarVenta(app, `1 ${p.nombre} · ${dinero(precioOtro(p))}`, traza);
   },
   conteo(app) {
     const vit = op.stockVitrina(app.base, app.hoy());
